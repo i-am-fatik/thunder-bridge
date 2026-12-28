@@ -7,15 +7,8 @@ updates:
     commit-message:
       prefix: ci
 
-  - package-ecosystem: npm
+  - package-ecosystem: bun
     directory: "/"
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-
-  - package-ecosystem: npm
-    directory: "/sdk"
     schedule:
       interval: weekly
     commit-message:

@@ -234,7 +234,7 @@ export function referenceFrom(doors: Map<string, Item[]>): string {
 		"",
 		"Generated from the TSDoc on each export by [`tools/api-reference.ts`](../tools/api-reference.ts).",
 		"Nothing here is written by hand, so nothing here can be out of date. Run",
-		"`node tools/api-reference.ts` after changing an export, and CI refuses a diff.",
+		"`bun tools/api-reference.ts` after changing an export, and CI refuses a diff.",
 		"",
 	];
 
@@ -313,7 +313,7 @@ if (process.argv[1]?.endsWith("api-reference.ts")) {
 		console.log(`${relative(root, into)} written`);
 	} else if (readFileSync(into, "utf8") !== reference) {
 		console.log(
-			`${relative(root, into)} is not what the code says, run node tools/api-reference.ts`,
+			`${relative(root, into)} is not what the code says, run bun tools/api-reference.ts`,
 		);
 		process.exitCode = 1;
 	} else {

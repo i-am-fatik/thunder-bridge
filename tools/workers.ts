@@ -39,7 +39,7 @@ export async function inWorkers(
 		...options
 	}: { relays?: Relays; bindings?: Record<string, string>; d1Databases?: string[] } = {},
 ): Promise<Miniflare> {
-	return new Miniflare(
+	const running = new Miniflare(
 		convertV4MiniflareOptions({
 			modules: true,
 			script: await bundled(entry),
@@ -65,6 +65,14 @@ export async function inWorkers(
 			...options,
 		}),
 	);
+	const at = await running.ready;
+	running.dispatchFetch = ((url: string, init?: RequestInit) => {
+		const { pathname, search } = new URL(url);
+
+		return fetch(new URL(pathname + search, at), init);
+	}) as never;
+
+	return running;
 }
 
 function connected(answers: (frame: string) => string[]): WorkerResponse {

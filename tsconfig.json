@@ -21,7 +21,6 @@
 	},
 	"include": [
 		"core",
-		"tools",
-		"examples/*/main.ts"
+		"tools"
 	]
 }

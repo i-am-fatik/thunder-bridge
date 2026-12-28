@@ -2,7 +2,7 @@
 
 Generated from the TSDoc on each export by [`tools/api-reference.ts`](../tools/api-reference.ts).
 Nothing here is written by hand, so nothing here can be out of date. Run
-`node tools/api-reference.ts` after changing an export, and CI refuses a diff.
+`bun tools/api-reference.ts` after changing an export, and CI refuses a diff.
 
 ## `thunder-bridge`
 

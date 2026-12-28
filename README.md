@@ -10,8 +10,7 @@ Start with the npm package's [README](sdk/README.md), or with
 
 ## Work on it
 
-It needs Bun 1.3.14 or newer. The tests that start the Workers simulator also need Node,
-and are skipped without it.
+It needs Bun 1.3.14 or newer and nothing else.
 
 ```bash
 bun install
