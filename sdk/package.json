@@ -28,6 +28,12 @@
       ],
       "nwc": [
         "./dist/nwc.d.ts"
+      ],
+      "page": [
+        "./dist/page.d.ts"
+      ],
+      "shop": [
+        "./dist/shop.d.ts"
       ]
     }
   },
@@ -80,6 +86,26 @@
       "require": {
         "types": "./dist/nwc.d.cts",
         "default": "./dist/nwc.cjs"
+      }
+    },
+    "./page": {
+      "import": {
+        "types": "./dist/page.d.ts",
+        "default": "./dist/page.js"
+      },
+      "require": {
+        "types": "./dist/page.d.cts",
+        "default": "./dist/page.cjs"
+      }
+    },
+    "./shop": {
+      "import": {
+        "types": "./dist/shop.d.ts",
+        "default": "./dist/shop.js"
+      },
+      "require": {
+        "types": "./dist/shop.d.cts",
+        "default": "./dist/shop.cjs"
       }
     }
   },

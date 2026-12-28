@@ -86,39 +86,43 @@ function servedBy(overrides: Record<string, unknown> = {}): Record<string, unkno
 }
 
 test("a wallet answering settled and preimage is usable", async () => {
-	const send = answering(servedBy());
-	const measured = await measure(send, "someone@wallet.example");
+	const walletFetch = answering(servedBy());
+	const measured = await measure(walletFetch, "someone@wallet.example");
 	expect(measured.verdict).toBe("usable");
 });
 
 test("a verify answering without a preimage key is what the denylist is for", async () => {
-	const send = answering(servedBy({ [VERIFY]: { status: "OK", settled: false, pr: "lnbc1" } }));
-	const measured = await measure(send, "someone@wallet.example");
+	const walletFetch = answering(
+		servedBy({ [VERIFY]: { status: "OK", settled: false, pr: "lnbc1" } }),
+	);
+	const measured = await measure(walletFetch, "someone@wallet.example");
 	expect(measured.verdict).toBe("verify-without-preimage");
 	expect(measured.note).toContain("pr");
 });
 
 test("a settled that is not a boolean proves nothing either", async () => {
-	const send = answering(
+	const walletFetch = answering(
 		servedBy({ [VERIFY]: { status: "OK", settled: "false", preimage: null } }),
 	);
-	expect((await measure(send, "someone@wallet.example")).verdict).toBe("verify-without-preimage");
+	expect((await measure(walletFetch, "someone@wallet.example")).verdict).toBe(
+		"verify-without-preimage",
+	);
 });
 
 test("an invoice carrying no verify URL is the wallet this service cannot serve", async () => {
-	const send = answering(servedBy({ [`${CALLBACK}?amount=1000`]: { pr: "lnbc1" } }));
-	expect((await measure(send, "someone@wallet.example")).verdict).toBe("no-verify");
+	const walletFetch = answering(servedBy({ [`${CALLBACK}?amount=1000`]: { pr: "lnbc1" } }));
+	expect((await measure(walletFetch, "someone@wallet.example")).verdict).toBe("no-verify");
 });
 
 test("a broken account reads as unreachable rather than as a wallet without verify", async () => {
-	const send = answering(servedBy({ [`${CALLBACK}?amount=1000`]: undefined }));
-	expect((await measure(send, "someone@wallet.example")).verdict).toBe("unreachable");
+	const walletFetch = answering(servedBy({ [`${CALLBACK}?amount=1000`]: undefined }));
+	expect((await measure(walletFetch, "someone@wallet.example")).verdict).toBe("unreachable");
 
 	expect((await measure(answering({}), "someone@wallet.example")).verdict).toBe("unreachable");
 });
 
 test("an amount no wallet on the domain would take is its own answer", async () => {
-	const send = answering(
+	const walletFetch = answering(
 		servedBy({
 			[WELL_KNOWN]: {
 				tag: "payRequest",
@@ -128,14 +132,14 @@ test("an amount no wallet on the domain would take is its own answer", async () 
 			},
 		}),
 	);
-	const measured = await measure(send, "someone@wallet.example");
+	const measured = await measure(walletFetch, "someone@wallet.example");
 	expect(measured.verdict).toBe("amount-refused");
 	expect(measured.note).toContain("500");
 });
 
 test("a callback that already carries a query keeps it", async () => {
 	const withQuery = "https://wallet.example/callback?id=7";
-	const send = answering({
+	const walletFetch = answering({
 		[WELL_KNOWN]: {
 			tag: "payRequest",
 			callback: withQuery,
@@ -145,5 +149,5 @@ test("a callback that already carries a query keeps it", async () => {
 		[`${withQuery}&amount=1000`]: { pr: "lnbc1", verify: VERIFY },
 		[VERIFY]: { status: "OK", settled: false, preimage: null },
 	});
-	expect((await measure(send, "someone@wallet.example")).verdict).toBe("usable");
+	expect((await measure(walletFetch, "someone@wallet.example")).verdict).toBe("usable");
 });

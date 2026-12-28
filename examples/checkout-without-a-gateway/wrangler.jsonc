@@ -1,0 +1,16 @@
+{
+  "name": "checkout-without-a-gateway",
+  "main": "cloudflare.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": { "command": "npx esbuild page.ts --bundle --minify --format=esm --outfile=public/page.js" },
+  "assets": { "directory": "public" },
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [{ "binding": "SHOP", "database_name": "shop", "database_id": "yours" }],
+  "vars": {
+    "LIGHTNING_ADDRESS": "you@wallet.example",
+    "PRINTED_CODES": "{}",
+    "NOSTR_SHOP_ID": "",
+    "NOSTR_RELAYS": ""
+  }
+}

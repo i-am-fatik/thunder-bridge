@@ -7,12 +7,288 @@ recipe below was found by the TypeScript compiler and links to its own entry in
 
 | Recipe | Rail | What it is for |
 |---|---|---|
+| [A checkout with no gateway and no server](#checkout-without-a-gateway) | `none` | Take small payments into your own wallet from a function, a table and a schedule |
 | [A price named in dollars, paid in bitcoin](#fiat-checkout) | `rails.lightning` | Charge 0.21 USD without ever converting it yourself |
 | [A lightning address of your own](#pay-me) | `rails.lightning` | Print one QR that never expires and lets the payer choose what to give |
 | [Pick a wait back up after a reload](#resume-a-wait) | `rails.lightning` | Carry on waiting for an invoice you already minted, holding nothing but its id and its payment hash |
 | [Run the gateway in your own process](#run-a-gateway) | `gateway` | Keep a gateway inside a runtime you already have, on a unix socket, so nothing new needs hosting |
 | [Tip jar on a static page](#tip-jar) | `rails.lightning` | Take a tip with no backend of your own and no wallet of your own |
 | [Watch every payment made to one place](#watch-a-place) | `rails.lightning` | See the money arrive at an endpoint nobody is standing in front of |
+
+## <a id="checkout-without-a-gateway"></a>A checkout with no gateway and no server
+
+Take small payments into your own wallet from a function, a table and a schedule. It lives in `examples/checkout-without-a-gateway/main.ts`, and what it claims is asserted in `examples/checkout-without-a-gateway/main.test.ts`.
+
+<pre><code>import { type <a href="api.md#thunder-bridge-type-msat">Msat</a>, <a href="api.md#thunder-bridge-function-sats">sats</a> } from "thunder-bridge";
+import {
+  type <a href="api.md#thunder-bridge-shop-type-invoicestate">InvoiceState</a>,
+  <a href="api.md#thunder-bridge-shop-class-shop">Shop</a>,
+  type <a href="api.md#thunder-bridge-shop-interface-shopconfig">ShopConfig</a>,
+  type <a href="api.md#thunder-bridge-shop-interface-shoporder">ShopOrder</a>,
+  type <a href="api.md#thunder-bridge-shop-interface-shopstore">ShopStore</a>,
+  type <a href="api.md#thunder-bridge-shop-interface-storedinvoice">StoredInvoice</a>,
+} from "thunder-bridge/shop";
+
+type Value = string | number | null;
+type Row = Record&lt;string, Value&gt;;
+
+export type Sql = (query: string, ...values: Value[]) =&gt; Promise&lt;Row[]&gt;;
+
+export interface Settings {
+  LIGHTNING_ADDRESS: string;
+  PRINTED_CODES: string;
+  NOSTR_SHOP_ID: string;
+  NOSTR_RELAYS: string;
+}
+
+const NOT_KNOWN_YET = 202;
+const PRICES: Record&lt;string, <a href="api.md#thunder-bridge-type-msat">Msat</a>&gt; = { coffee: <a href="api.md#thunder-bridge-function-sats">sats</a>(21) };
+
+export function shopOn(sql: Sql, settings: Settings, walletFetch?: <a href="api.md#thunder-bridge-shop-interface-shopconfig">ShopConfig</a>["walletFetch"]) {
+  const printed: Record&lt;string, { leastSats: number; mostSats: number }&gt; = JSON.parse(
+    settings.PRINTED_CODES,
+  );
+  const store = storeOn(sql);
+  const shop = new <a href="api.md#thunder-bridge-shop-class-shop">Shop</a>({
+    lightningAddress: settings.LIGHTNING_ADDRESS,
+    store,
+    rangeForPrintedCode: (id) =&gt; {
+      const range = Object.hasOwn(printed, id) ? printed[id] : undefined;
+      return range === undefined
+        ? null
+        : { least: <a href="api.md#thunder-bridge-function-sats">sats</a>(range.leastSats), most: sats(range.mostSats) };
+    },
+    nostrReceipts:
+      settings.NOSTR_SHOP_ID === ""
+        ? undefined
+        : { shopId: settings.NOSTR_SHOP_ID, relays: settings.NOSTR_RELAYS.split(" ") },
+    deliver: async (order) =&gt; {
+      console.log(`order ${order.<a href="api.md#thunder-bridge-shop-interface-shoporder">id</a>} is paid, hand over: ${order.<a href="api.md#thunder-bridge-shop-interface-shoporder">reference</a>}`);
+    },
+    reportProblem: async (problem) =&gt; {
+      const [paymentHash, orderId] =
+        problem.kind === "paid-twice"
+          ? [problem.paymentHash, problem.order.<a href="api.md#thunder-bridge-shop-interface-shoporder">id</a>]
+          : [problem.invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">paymentHash</a>, problem.invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">orderId</a>];
+      await sql(
+        "INSERT INTO problems (payment_hash, kind, order_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        paymentHash,
+        problem.kind,
+        orderId,
+      );
+    },
+    walletFetch,
+  });
+
+  return {
+    fetch: (request: Request) =&gt; answer(shop, store, request),
+    <a href="api.md#thunder-bridge-shop-class-shop-reconcile">reconcile</a>: () =&gt; shop.reconcile(),
+  };
+}
+
+async function answer(shop: <a href="api.md#thunder-bridge-shop-class-shop">Shop</a>, store: <a href="api.md#thunder-bridge-shop-interface-shopstore">ShopStore</a>, request: Request): Promise&lt;Response&gt; {
+  const [, area, id, action] = new URL(request.url).pathname.split("/");
+  const said = request.method === "POST" ? await jsonOf(request) : {};
+  const asked = `${request.method} ${area}${id ? "/id" : ""}${action ? `/${action}` : ""}`;
+
+  if (asked === "POST orders") {
+    const product = String(said.product);
+    const price = Object.hasOwn(PRICES, product) ? PRICES[product] : undefined;
+    return price === undefined
+      ? Response.json({ error: "not for sale" }, { status: 404 })
+      : Response.json({ id: await shop.<a href="api.md#thunder-bridge-shop-class-shop-createorder">createOrder</a>(price, product) }, { status: 201 });
+  }
+  if (asked === "POST orders/id/invoice") {
+    const <a href="api.md#thunder-bridge-shop-interface-shopstore">order</a> = await store.order(id as string);
+    return Response.json({ ...(await shop.<a href="api.md#thunder-bridge-shop-class-shop-requestinvoice">requestInvoice</a>(id as string)), what: order?.<a href="api.md#thunder-bridge-shop-interface-shoporder">reference</a> });
+  }
+  if (asked === "GET orders/id") {
+    const paid = await shop.<a href="api.md#thunder-bridge-shop-class-shop-askwhetherpaid">askWhetherPaid</a>(id as string);
+    return Response.json({ paid: paid === true }, { status: paid === null ? NOT_KNOWN_YET : 200 });
+  }
+  if (asked === "POST orders/id/confirm") {
+    return Response.json({ paid: await shop.<a href="api.md#thunder-bridge-shop-class-shop-confirmpayment">confirmPayment</a>(id as string, said.preimage) });
+  }
+  if (asked === "POST phone") {
+    const notPaidYet = said.preimage === null;
+    const heard = notPaidYet
+      ? await shop.<a href="api.md#thunder-bridge-shop-class-shop-expectprintedpayment">expectPrintedPayment</a>(said)
+      : await shop.<a href="api.md#thunder-bridge-shop-class-shop-recordprintedpayment">recordPrintedPayment</a>(said);
+    return Response.json({ answer: heard ?? "recorded" });
+  }
+
+  return new Response("not found", { status: 404 });
+}
+
+async function jsonOf(request: Request): Promise&lt;Record&lt;string, unknown&gt;&gt; {
+  const said: unknown = await request.json().catch(() =&gt; null);
+  return Object(said) as Record&lt;string, unknown&gt;;
+}
+
+function storeOn(sql: Sql): <a href="api.md#thunder-bridge-shop-interface-shopstore">ShopStore</a> {
+  const wrote = async (query: string, ...values: Value[]) =&gt;
+    (await sql(`${query} RETURNING 1`, ...values)).length &gt; 0;
+
+  return {
+    addOrder: async ({ id, reference, amountMsat }) =&gt; {
+      await sql(
+        "INSERT INTO orders (id, reference, amount_msat) VALUES (?, ?, ?)",
+        id,
+        reference,
+        amountMsat,
+      );
+    },
+    order: async (id) =&gt; {
+      const [row] = await sql("SELECT * FROM orders WHERE id = ?", id);
+      return row === undefined ? null : orderIn(row);
+    },
+    lockOrder: (id, nowMs, untilMs) =&gt;
+      wrote(
+        "UPDATE orders SET locked_until_ms = ? WHERE id = ? AND paid_with_hash IS NULL AND locked_until_ms &lt;= ?",
+        untilMs,
+        id,
+        nowMs,
+      ),
+    unlockOrder: async (id) =&gt; {
+      await sql("UPDATE orders SET locked_until_ms = 0 WHERE id = ?", id);
+    },
+    markPaid: (id, paymentHash, nowMs) =&gt;
+      wrote(
+        "UPDATE orders SET paid_with_hash = ?, paid_at_ms = ?, to_deliver = 1 WHERE id = ? AND paid_with_hash IS NULL",
+        paymentHash,
+        nowMs,
+        id,
+      ),
+    ordersToDeliver: async (atMost) =&gt;
+      (
+        await sql("SELECT * FROM orders WHERE to_deliver = 1 ORDER BY tried_at_ms LIMIT ?", atMost)
+      ).map(orderIn),
+    recordDelivery: async (id, nowMs, delivered) =&gt; {
+      await sql(
+        "UPDATE orders SET tried_at_ms = ?, to_deliver = CASE WHEN ? THEN 0 ELSE to_deliver END WHERE id = ?",
+        nowMs,
+        delivered ? 1 : 0,
+        id,
+      );
+    },
+    addInvoice: (invoice, nowMs, maxOpenPrinted) =&gt;
+      wrote(
+        `INSERT INTO invoices (payment_hash, order_id, printed_code_id, bolt11, verify_url, amount_msat,
+           expires_at_secs, nostr_receipt_request, state, added_at_ms, checked_at_ms, closed_at_ms)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE ? &gt; (SELECT count(*) FROM invoices WHERE order_id IS NULL AND state = 'open')
+         ON CONFLICT DO NOTHING`,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">paymentHash</a>,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">orderId</a>,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">printedCodeId</a>,
+        invoice.<a href="api.md#thunder-bridge-page-interface-showninvoice">bolt11</a>,
+        invoice.<a href="api.md#thunder-bridge-page-interface-showninvoice">verifyUrl</a>,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">amountMsat</a>,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">expiresAtSecs</a>,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">nostrReceiptRequest</a>,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">state</a>,
+        nowMs,
+        nowMs,
+        invoice.<a href="api.md#thunder-bridge-shop-interface-storedinvoice">state</a> === "open" ? null : nowMs,
+        maxOpenPrinted ?? Number.MAX_SAFE_INTEGER,
+      ),
+    invoice: async (paymentHash) =&gt; {
+      const [row] = await sql("SELECT * FROM invoices WHERE payment_hash = ?", paymentHash);
+      return row === undefined ? null : invoiceIn(row);
+    },
+    invoicesAmong: async (paymentHashes) =&gt;
+      (
+        await sql(
+          "SELECT * FROM invoices WHERE payment_hash IN (SELECT value FROM json_each(?))",
+          JSON.stringify(paymentHashes),
+        )
+      ).map(invoiceIn),
+    invoicesOf: async (orderId) =&gt;
+      (
+        await sql(
+          "SELECT * FROM invoices WHERE order_id = ? ORDER BY added_at_ms DESC, rowid DESC",
+          orderId,
+        )
+      ).map(invoiceIn),
+    invoicesToCheck: async (atMost) =&gt;
+      (
+        await sql(
+          "SELECT * FROM invoices WHERE state = 'open' ORDER BY checked_at_ms LIMIT ?",
+          atMost,
+        )
+      ).map(invoiceIn),
+    claimCheck: (paymentHash, nowMs, ifLastCheckedByMs) =&gt;
+      wrote(
+        "UPDATE invoices SET checked_at_ms = ? WHERE payment_hash = ? AND checked_at_ms &lt;= ?",
+        nowMs,
+        paymentHash,
+        ifLastCheckedByMs,
+      ),
+    closeInvoice: async (paymentHash, state, nowMs) =&gt; {
+      await sql(
+        "UPDATE invoices SET state = ?, closed_at_ms = ? WHERE payment_hash = ? AND state &lt;&gt; 'settled'",
+        state,
+        nowMs,
+        paymentHash,
+      );
+    },
+    relayCursor: async (relay) =&gt; {
+      const [row] = await sql("SELECT * FROM relays WHERE url = ?", relay);
+      return row === undefined
+        ? null
+        : {
+            sinceSecs: Number(row.since_secs),
+            untilSecs: row.until_secs === null ? null : Number(row.until_secs),
+            nextSinceSecs: Number(row.next_since_secs),
+          };
+    },
+    recordRelayCursor: async (relay, { sinceSecs, untilSecs, nextSinceSecs }) =&gt; {
+      await sql(
+        `INSERT INTO relays (url, since_secs, until_secs, next_since_secs) VALUES (?, ?, ?, ?)
+         ON CONFLICT (url) DO UPDATE SET
+           since_secs = excluded.since_secs, until_secs = excluded.until_secs,
+           next_since_secs = excluded.next_since_secs`,
+        relay,
+        sinceSecs,
+        untilSecs,
+        nextSinceSecs,
+      );
+    },
+  };
+}
+
+function orderIn(row: Row): <a href="api.md#thunder-bridge-shop-interface-shoporder">ShopOrder</a> {
+  return {
+    id: String(row.id),
+    reference: String(row.reference),
+    amountMsat: Number(row.amount_msat),
+    paidWithHash: textOrNull(row.paid_with_hash),
+  };
+}
+
+function invoiceIn(row: Row): <a href="api.md#thunder-bridge-shop-interface-storedinvoice">StoredInvoice</a> {
+  return {
+    paymentHash: String(row.payment_hash),
+    orderId: textOrNull(row.order_id),
+    printedCodeId: textOrNull(row.printed_code_id),
+    bolt11: String(row.bolt11),
+    verifyUrl: String(row.verify_url),
+    amountMsat: Number(row.amount_msat),
+    expiresAtSecs: Number(row.expires_at_secs),
+    nostrReceiptRequest: textOrNull(row.nostr_receipt_request),
+    state: row.state as <a href="api.md#thunder-bridge-shop-type-invoicestate">InvoiceState</a>,
+  };
+}
+
+function textOrNull(value: Value | undefined): string | null {
+  return typeof value === "string" ? value : null;
+}</code></pre>
+
+- main.ts is the whole shop and names no host, cloudflare.ts and bun.ts only bring a database and a clock
+- the price comes from the shop, so a page can only pick what to buy
+- an order is paid on a preimage alone, whoever brings it
+- sweep finds the payments of closed pages once a minute
+- a sale from a printed code is a report, and the wallet has the last word on it
 
 ## <a id="fiat-checkout"></a>A price named in dollars, paid in bitcoin
 

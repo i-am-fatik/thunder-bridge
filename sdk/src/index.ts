@@ -2,6 +2,7 @@ export type { Invoice } from "../../core/bolt11.js";
 export { decodeInvoice, preimageMatchesHash } from "../../core/bolt11.js";
 export type { Resolved } from "../../core/lnurl.js";
 export type { Send } from "../../core/outbound.js";
+export { PlainFetchNeededError } from "../../core/refusal.js";
 export { seal, unseal } from "../../core/sealed.js";
 export type { Amount, FiatOptions, Msat } from "./amount.js";
 export { fiat, msat, sats } from "./amount.js";
@@ -33,6 +34,7 @@ export {
 export type { GatewaysOptions } from "./gateways.js";
 export { Gateways } from "./gateways.js";
 export type { NwcConnection, NwcRailConfig, NwcVerifyConfig } from "./nwc.js";
+export { plainFetch } from "./plain.js";
 export type {
   BankRailConfig,
   Leg,

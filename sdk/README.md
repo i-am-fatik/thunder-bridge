@@ -61,10 +61,43 @@ not compile, so `21` is never read as 21 millisatoshi.
 | sell from your server, paid into your own wallet over Nostr Wallet Connect | `gateway.rails.nwc` |
 | sell from your server, paid by bank transfer | `gateway.rails.bank` |
 | hear about every payment on your server | `gateway.serve.webhook` |
+| sell with no gateway at all, from a function, a table and a schedule | `Shop` in `thunder-bridge/shop` |
 
 A rail is one call per sale. By default the gateway then checks the payment through
 an endpoint on your server, which you mount from `gateway.serve`.
 [docs/recipes.md](../docs/recipes.md) has one runnable program per use case.
+
+## Without a gateway
+
+The payer's page can ask your wallet itself, so a shop needs no gateway: a few functions
+on a free plan, a table, and a schedule that runs once a minute.
+
+```ts
+import { sats } from "thunder-bridge";
+import { Shop, type ShopStore } from "thunder-bridge/shop";
+
+declare const store: ShopStore;
+declare function handOver(orderId: string): Promise<void>;
+
+const shop = new Shop({
+  lightningAddress: "iamfatik@blink.sv",
+  store,
+  deliver: (order) => handOver(order.id),
+  reportProblem: async (problem) => console.warn(problem.kind),
+});
+
+const id = await shop.createOrder(sats(21), "coffee");
+const answer = await shop.requestInvoice(id);
+```
+
+The page shows the invoice and calls `watchInvoice` from `thunder-bridge/page`, which asks
+the wallet every three seconds and hands you the preimage for `shop.confirmPayment`. `shop.reconcile`,
+once a minute, finds the payments of pages that were closed, so such an order can be paid
+up to a minute before you hear of it. `startPrintedPayment` does the same for a printed QR.
+
+[The recipe](../examples/checkout-without-a-gateway) is a whole shop that runs on Cloudflare
+Workers or on Bun. [Without a gateway](../docs/proving-a-payment.md#without-a-gateway) says
+what it trusts and what others can see.
 
 ## Which wallets work
 
@@ -72,7 +105,7 @@ an endpoint on your server, which you mount from `gateway.serve`.
 |---|---|
 | `gateway.rails.nwc` | any wallet whose NWC connection grants `make_invoice` and `lookup_invoice` |
 | `gateway.rails.bank` | any account whose statement you can read. `fioStatement` reads Fio, any other bank is a `Statement` you write |
-| `gateway.rails.lightning`, `requestPayment` | a lightning address on a domain that releases the preimage over LUD-21, below |
+| `gateway.rails.lightning`, `requestPayment`, `Shop` | a lightning address on a domain that releases the preimage over LUD-21, below |
 
 | Lightning address on | Ends with |
 |---|---|
@@ -131,8 +164,8 @@ itself, and a handler.
 
 ## Imports and runtimes
 
-`thunder-bridge` is the whole client. The other four entry points hold what a
-checkout page should not have to download.
+`thunder-bridge` is the whole client. The other six entry points hold what a
+checkout page should not have to download, or all it has to.
 
 | Import | What it is for |
 |---|---|
@@ -141,12 +174,15 @@ checkout page should not have to download.
 | `thunder-bridge/price` | the exchange venues behind `fiat`, for pricing off your own book instead |
 | `thunder-bridge/bank` | a bank statement reader, currently Fio |
 | `thunder-bridge/nwc` | your own wallet over NIP-47, which carries the nostr crypto no browser wants |
+| `thunder-bridge/shop` | orders and printed codes with no gateway, on your server or in a function |
+| `thunder-bridge/page` | the payer's page of such a shop, for a browser |
 
 Anything that opens a socket needs Node 22 or newer: `requestPayment`, `settled`,
 `firstSettled`, `follow`, `attend` and every NWC call. `invoiceFrom`,
 `serve.lightningVerify` and `rails.lightning` without `gatewayMints` resolve wallet
 hostnames through `node:dns` and pin the connection to the checked address through
-`node:https`, so they need Node and run on neither Cloudflare Workers nor Deno.
+`node:https`, which Node and Bun can do. Cloudflare Workers cannot, so there you pass
+`plainFetch` to `invoiceFrom` or to `Shop` and go without the pin.
 Everything else runs on any runtime with `fetch` and `crypto.subtle`, and a browser
 bundler leaves those Node imports alone.
 

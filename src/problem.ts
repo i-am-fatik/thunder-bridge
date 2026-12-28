@@ -2,9 +2,9 @@ import type { WalletFailure, WalletReason } from "../core/refusal.ts";
 
 export {
 	NoWalletAvailable,
+	SellerWalletError,
 	type WalletFailure,
 	type WalletReason,
-	WalletRefused,
 } from "../core/refusal.ts";
 
 export const INVALID_REQUEST = "urn:problem-type:thunder-bridge:invalid-request";

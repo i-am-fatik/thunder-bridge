@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pay</title>
+    <style>
+      body { font: 1.125rem/1.5 system-ui, sans-serif; max-width: 22rem; margin: 3rem auto; padding: 0 1rem; text-align: center; }
+      button, #wallet { display: block; width: 100%; box-sizing: border-box; padding: 0.75rem; font: inherit; color: #fff; background: #1a1a1a; border: 0; border-radius: 0.5rem; text-decoration: none; }
+      input { font: inherit; width: 8rem; padding: 0.5rem; margin-bottom: 1rem; }
+      h1 { font-size: 1.25rem; overflow-wrap: anywhere; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="menu"><button id="buy" type="button">Buy a coffee for 21 sats</button></div>
+      <form id="table" hidden>
+        <label>Sats <input id="amount" type="number" step="1" required /></label>
+        <button type="submit">Pay</button>
+      </form>
+      <div id="invoice" hidden>
+        <h1 id="what"></h1>
+        <div id="qr"></div>
+        <a id="wallet" href="/">Open in a wallet</a>
+      </div>
+      <p id="standing" role="status"></p>
+    </main>
+    <script type="module" src="/page.js"></script>
+  </body>
+</html>

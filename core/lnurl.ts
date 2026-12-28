@@ -6,9 +6,14 @@ import {
 	preimageMatchesHash,
 } from "./bolt11.ts";
 import { ask, BODY_LIMIT_BYTES, type Send, type Sent } from "./outbound.ts";
-import { NoWalletAvailable, type WalletFailure, WalletRefused } from "./refusal.ts";
+import {
+	NoWalletAvailable,
+	PlainFetchNeededError,
+	SellerWalletError,
+	type WalletFailure,
+} from "./refusal.ts";
 import { sha256Hex } from "./sha256.ts";
-import { publicHttps } from "./url.ts";
+import { publicHttps, sameOrigin } from "./url.ts";
 
 export const VERIFY_WITHOUT_PREIMAGE = ["zeuspay.com", "zeusnuts.com", "ecash.love"];
 const NAMES_AN_ADDRESS = ["text/identifier", "text/email"];
@@ -24,6 +29,20 @@ export type Resolved = {
 	verifyUrl: string;
 	paymentHash: string;
 	expiresAt: number;
+};
+
+/** An invoice with everything needed to check it before a payer sees it */
+export type Bound = Resolved & {
+	callback: string;
+	walletKey: string | null;
+	nostrReceiptRequest: string | null;
+};
+
+/** What a verify address said, with settled null when it did not clearly say either way */
+export type VerifyAnswer = {
+	settled: boolean | null;
+	preimage: string | null;
+	invoice: string | null;
 };
 
 type Issued = {
@@ -42,17 +61,19 @@ export type Quote = {
 
 export type Served<T> = { won: T; refusals: WalletFailure[] };
 
-type PayRequest = {
+export type PayRequest = {
 	tag: string;
 	callback: string;
 	metadata: string;
 	minSendable: number;
 	maxSendable: number;
+	allowsNostr?: boolean;
+	nostrPubkey?: string;
 };
 
 type Probed = { address: string; pay: PayRequest };
 
-type CallbackInvoice = { pr: string; verify?: string | null };
+export type CallbackInvoice = { pr: string; verify?: string | null };
 
 type Verification = { settled: boolean; preimage?: string | null };
 
@@ -63,6 +84,7 @@ export type Settlement = {
 };
 
 const NAMES_ONE_ACCOUNT = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
+const NOSTR_KEY = /^[0-9a-f]{64}$/;
 const MIN_PACE_SECS = 1;
 const MAX_PACE_SECS = 3600;
 const MIN_PER_SECOND = 0.01;
@@ -115,7 +137,7 @@ async function firstThatServes<T>(
 		try {
 			return { won: await attempt(address, deadline), refusals };
 		} catch (refusal: unknown) {
-			if (!(refusal instanceof WalletRefused)) {
+			if (!(refusal instanceof SellerWalletError)) {
 				throw refusal;
 			}
 			console.warn(`wallet ${address} refused, ${refusal.reason}: ${refusal.message}`);
@@ -131,33 +153,53 @@ async function probe(
 	amountMsat: number,
 	deadline: AbortSignal,
 ): Promise<Probed> {
+	const pay = await payRequestOf(send, address, deadline);
+	refuseUnlessItTakes(address, pay, amountMsat);
+
+	return { address, pay };
+}
+
+export async function payRequestOf(
+	send: Send,
+	address: string,
+	deadline: AbortSignal,
+): Promise<PayRequest> {
+	return answered<PayRequest>(send, payRequestUrl(address), deadline);
+}
+
+/** Where an address serves its payRequest, refusing one that can never prove a payment */
+export function payRequestUrl(address: string): string {
 	const [user, domain] = splitAddress(address);
 	if (cannotReleaseAPreimage(domain)) {
-		throw new WalletRefused("cannot-prove-delivery", `${address} never releases a preimage`);
+		throw new SellerWalletError("cannot-prove-delivery", `${address} never releases a preimage`);
 	}
 
-	const pay = await answered<PayRequest>(
-		send,
-		`https://${domain}/.well-known/lnurlp/${user}`,
-		deadline,
-	);
+	return `https://${domain}/.well-known/lnurlp/${user}`;
+}
+
+export function refuseUnlessItTakes(address: string, pay: PayRequest, amountMsat: number): void {
 	if (pay.tag !== "payRequest" || !pay.callback) {
-		throw new WalletRefused("unreachable", `${address} answered with no payRequest`);
+		throw new SellerWalletError("unreachable", `${address} answered with no payRequest`);
 	}
 	if (!namesTheAddress(pay.metadata, address)) {
-		throw new WalletRefused(
+		throw new SellerWalletError(
 			"cannot-prove-delivery",
 			`${address} serves metadata that does not name it, so no invoice binds to it`,
 		);
 	}
 	if (amountMsat < pay.minSendable || amountMsat > pay.maxSendable) {
-		throw new WalletRefused(
+		throw new SellerWalletError(
 			"amount-not-accepted",
 			`${address} takes [${pay.minSendable}, ${pay.maxSendable}] msat, not ${amountMsat}`,
 		);
 	}
+}
 
-	return { address, pay };
+/** The key this wallet signs its receipts with, null when it publishes none */
+export function walletKeyOf(pay: PayRequest): string | null {
+	return pay.allowsNostr === true && NOSTR_KEY.test(pay.nostrPubkey ?? "")
+		? (pay.nostrPubkey as string)
+		: null;
 }
 
 async function resolveAddress(
@@ -166,18 +208,60 @@ async function resolveAddress(
 	amountMsat: number,
 	deadline: AbortSignal,
 ): Promise<Resolved> {
-	const { pay } = await probe(send, address, amountMsat, deadline);
+	const {
+		address: from,
+		bolt11,
+		verifyUrl,
+		paymentHash,
+		expiresAt,
+	} = await mintBound(send, address, amountMsat, null, deadline);
 
+	return { address: from, bolt11, verifyUrl, paymentHash, expiresAt };
+}
+
+async function mintBound(
+	send: Send,
+	address: string,
+	amountMsat: number,
+	nostrReceiptRequest: string | null,
+	deadline: AbortSignal,
+): Promise<Bound> {
+	const { pay } = await probe(send, address, amountMsat, deadline);
+	const asked = walletKeyOf(pay) === null ? null : nostrReceiptRequest;
 	const invoice = await answered<CallbackInvoice>(
 		send,
-		withAmount(pay.callback, amountMsat),
+		callbackFor(pay, amountMsat, asked),
 		deadline,
 	);
+
+	return bindInvoice(address, pay, invoice, amountMsat, asked);
+}
+
+export function callbackFor(
+	pay: PayRequest,
+	amountMsat: number,
+	nostrReceiptRequest: string | null,
+): string {
+	const plain = withAmount(pay.callback, amountMsat);
+
+	return nostrReceiptRequest === null
+		? plain
+		: `${plain}&nostr=${encodeURIComponent(nostrReceiptRequest)}`;
+}
+
+/** Hold an invoice against the payRequest it came from, and against the receipt request it was asked with */
+export function bindInvoice(
+	address: string,
+	pay: PayRequest,
+	invoice: CallbackInvoice,
+	amountMsat: number,
+	nostrReceiptRequest: string | null,
+): Bound {
 	if (!invoice.pr) {
-		throw new WalletRefused("unreachable", `${address} returned no invoice`);
+		throw new SellerWalletError("unreachable", `${address} returned no invoice`);
 	}
 	if (!invoice.verify || !publicHttps(invoice.verify)) {
-		throw new WalletRefused(
+		throw new SellerWalletError(
 			"cannot-prove-delivery",
 			`${address} publishes no usable LUD-21 verify URL`,
 		);
@@ -185,15 +269,15 @@ async function resolveAddress(
 
 	const issued = decodeIssued(address, invoice.pr);
 	if (issued.amountMsat !== amountMsat) {
-		throw new WalletRefused(
+		throw new SellerWalletError(
 			"invoice-refused",
 			`${address} issued an invoice for ${issued.amountMsat} msat, not ${amountMsat}`,
 		);
 	}
-	if (issued.descriptionHash !== sha256Hex(pay.metadata)) {
-		throw new WalletRefused(
+	if (issued.descriptionHash !== sha256Hex(nostrReceiptRequest ?? pay.metadata)) {
+		throw new SellerWalletError(
 			"invoice-refused",
-			`${address} does not bind its invoice to the metadata it serves`,
+			`${address} does not bind its invoice to the ${nostrReceiptRequest === null ? "metadata it serves" : "receipt request it was sent"}`,
 		);
 	}
 
@@ -203,21 +287,78 @@ async function resolveAddress(
 		verifyUrl: invoice.verify,
 		paymentHash: issued.paymentHash,
 		expiresAt: issued.expiresAt,
+		callback: pay.callback,
+		walletKey: walletKeyOf(pay),
+		nostrReceiptRequest,
 	};
+}
+
+/**
+ * Mint an invoice and ask its verify address about it before anybody is shown it,
+ * so one that could never be proved, or is paid already, is refused here
+ */
+export async function mintChecked(
+	send: Send,
+	address: string,
+	amountMsat: number,
+	nostrReceiptRequest: string | null,
+	deadline: AbortSignal,
+): Promise<Bound> {
+	const bound = await mintBound(send, address, amountMsat, nostrReceiptRequest, deadline);
+	refuseForeignVerify(bound);
+	refuseUnlessOpen(
+		bound,
+		await askVerify(send, bound.verifyUrl, deadline).catch((cause: unknown) => {
+			throw plainFetchNeededOr(cause);
+		}),
+	);
+
+	return bound;
+}
+
+export function refuseForeignVerify({ address, verifyUrl, callback }: Bound): void {
+	if (!sameOrigin(verifyUrl, callback)) {
+		throw new SellerWalletError(
+			"cannot-prove-delivery",
+			`${address} points its verify URL at another origin than its callback`,
+		);
+	}
+}
+
+export function refuseUnlessOpen({ address, bolt11 }: Bound, answer: VerifyAnswer): void {
+	if (!namesInvoice(answer, bolt11)) {
+		throw new SellerWalletError("cannot-prove-delivery", `${address} verifies another invoice`);
+	}
+	if (answer.settled !== false) {
+		throw new SellerWalletError(
+			"invoice-refused",
+			`${address} issued an invoice that is not unpaid`,
+		);
+	}
+}
+
+export function namesInvoice(answer: VerifyAnswer, bolt11: string): boolean {
+	return answer.invoice?.toLowerCase() === bolt11.toLowerCase();
 }
 
 async function answered<T>(send: Send, url: string, deadline: AbortSignal): Promise<T> {
 	try {
 		return await fetchJson<T>(send, url, deadline);
 	} catch (cause: unknown) {
-		throw new WalletRefused("unreachable", String(cause));
+		throw plainFetchNeededOr(cause);
 	}
+}
+
+function plainFetchNeededOr(cause: unknown): Error {
+	return cause instanceof PlainFetchNeededError
+		? cause
+		: new SellerWalletError("unreachable", String(cause));
 }
 
 function decodeIssued(address: string, bolt11: string): Issued {
 	const { paymentHash, descriptionHash, amountMsat, expiresAt } = decodeInvoice(bolt11);
 	if (paymentHash === null || expiresAt === null) {
-		throw new WalletRefused("invoice-refused", `${address} issued an invoice we cannot decode`);
+		throw new SellerWalletError("invoice-refused", `${address} issued an invoice we cannot decode`);
 	}
 
 	return { paymentHash, descriptionHash, amountMsat, expiresAt };
@@ -241,6 +382,27 @@ export async function checkSettled(
 	}
 
 	return { preimage: answer.said.preimage, ...asked };
+}
+
+/** Ask a verify address and keep what it said apart from what it left unsaid */
+export async function askVerify(
+	send: Send,
+	verifyUrl: string,
+	deadline?: AbortSignal,
+): Promise<VerifyAnswer> {
+	const { said } = await answeredJson<unknown>(send, verifyUrl, { staysOnOrigin: true, deadline });
+
+	return readVerify(said);
+}
+
+export function readVerify(said: unknown): VerifyAnswer {
+	const { settled, preimage, pr } = Object(said) as Record<string, unknown>;
+
+	return {
+		settled: typeof settled === "boolean" ? settled : null,
+		preimage: typeof preimage === "string" ? preimage : null,
+		invoice: typeof pr === "string" ? pr : null,
+	};
 }
 
 export async function speaksVerify(send: Send, url: string): Promise<boolean> {
@@ -373,7 +535,7 @@ function splitAddress(address: string): [string, string] {
 		!isNothingButAHost(domain) ||
 		!publicHttps(`https://${domain}/`)
 	) {
-		throw new WalletRefused("address-unusable", `${address} is not a usable lightning address`);
+		throw new SellerWalletError("address-unusable", `${address} is not a usable lightning address`);
 	}
 	return [user, domain];
 }

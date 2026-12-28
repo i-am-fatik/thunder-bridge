@@ -51,6 +51,8 @@ Nothing here is written by hand, so nothing here can be out of date. Run
 | [`PaymentRequestInit`](#thunder-bridge-interface-paymentrequestinit) | interface | What to ask for: who is paid, how much, and how the QR should look |
 | [`PaymentRequestOptions`](#thunder-bridge-interface-paymentrequestoptions) | interface | What `requestPayment` takes beyond the charge itself |
 | [`PaymentStatus`](#thunder-bridge-type-paymentstatus) | type | Where a payment stands, `paid` is the only status that carries a preimage |
+| [`plainFetch`](#thunder-bridge-const-plainfetch) | const | Plain fetching, for a runtime that cannot pin a connection to the address the guard checked, such as Cloudflare Workers |
+| [`PlainFetchNeededError`](#thunder-bridge-class-plainfetchneedederror) | class | Thrown where a runtime has no way to pin a connection and nobody chose `plainFetch` |
 | [`preimageMatchesHash`](#thunder-bridge-function-preimagematcheshash) | function | True when `preimage` is the secret behind `paymentHash` |
 | [`Priced`](#thunder-bridge-interface-priced) | interface | A charge with its price settled, which is what a proof compares the gateway's answer against |
 | [`ProblemError`](#thunder-bridge-class-problemerror) | class | An RFC 9457 problem document the gateway answered with |
@@ -925,6 +927,30 @@ type PaymentStatus = "pending" | "paid" | "expired";
 ```
 
 Where a payment stands, `paid` is the only status that carries a preimage
+
+### <a id="thunder-bridge-const-plainfetch"></a>plainFetch
+
+```ts
+plainFetch: Send = (url, sent, signal) =>
+  fetch(url, {
+    headers: sent.headers ?? {},
+    redirect: "manual",
+    signal,
+  })
+```
+
+Plain fetching, for a runtime that cannot pin a connection to the address the
+guard checked, such as Cloudflare Workers. Pass it as `walletFetch`. Every hop is still
+checked before it is followed. What you give up is the pin, so a name that starts
+resolving to a private address between the check and the connection is not caught
+
+### <a id="thunder-bridge-class-plainfetchneedederror"></a>PlainFetchNeededError
+
+```ts
+class PlainFetchNeededError extends Error
+```
+
+Thrown where a runtime has no way to pin a connection and nobody chose [`plainFetch`](#thunder-bridge-const-plainfetch)
 
 ### <a id="thunder-bridge-function-preimagematcheshash"></a>preimageMatchesHash
 
@@ -2243,7 +2269,7 @@ async function askWallet(
 
 One NIP-47 call, for a method this SDK does not wrap. The wallet's own info
 event lists what it will answer, and anything it refuses comes back as a
-`WalletRefused` whose `reason` says which kind of refusal it was
+`SellerWalletError` whose `reason` says which kind of refusal it was
 
 ### <a id="thunder-bridge-nwc-function-nwcconnection"></a>nwcConnection
 
@@ -2397,3 +2423,528 @@ async function nwcVerifyUrl(
 
 The URL to hand the gateway, with the payment hash sealed inside it. Point it at
 wherever `serve.nwcVerify` is mounted
+
+## `thunder-bridge/page`
+
+| Export | Kind | What it is |
+|---|---|---|
+| [`decodeInvoice`](#thunder-bridge-page-function-decodeinvoice) | function | Read a BOLT11 invoice without trusting anyone for its contents, an undecodable string or a BOLT12 offer yields an invoice with every field null |
+| [`Invoice`](#thunder-bridge-page-interface-invoice) | interface | What a BOLT11 invoice says about itself, every field null when it does not carry one |
+| [`NostrReceipts`](#thunder-bridge-page-interface-nostrreceipts) | interface | Where a wallet leaves its receipts for you, all of it public |
+| [`PrintedCode`](#thunder-bridge-page-interface-printedcode) | interface | What a printed QR says, all of it in the part of the link no server is sent |
+| [`printedLink`](#thunder-bridge-page-function-printedlink) | function | The link to print, which never expires |
+| [`PrintedPayment`](#thunder-bridge-page-interface-printedpayment) | interface | What a phone tells the shop, first before it is paid and then again with the preimage |
+| [`PrintedPaymentOptions`](#thunder-bridge-page-interface-printedpaymentoptions) | interface | What your page brings to a printed payment |
+| [`readPrintedLink`](#thunder-bridge-page-function-readprintedlink) | function | What the link in the address bar says, null when it is not a printed one |
+| [`resumePrintedPayment`](#thunder-bridge-page-function-resumeprintedpayment) | function | Pick up a payment this phone left unfinished, for a payer who paid in a wallet app and opened the link again |
+| [`SellerWalletError`](#thunder-bridge-page-class-sellerwalleterror) | class | Thrown when a wallet did not give an invoice that can be proved, `reason` says why |
+| [`ShownInvoice`](#thunder-bridge-page-interface-showninvoice) | interface | The invoice a page shows and where its wallet answers for it |
+| [`startPrintedPayment`](#thunder-bridge-page-function-startprintedpayment) | function | Pay a printed code from the payer's phone |
+| [`Watched`](#thunder-bridge-page-type-watched) | type | How a watch ended |
+| [`watchInvoice`](#thunder-bridge-page-function-watchinvoice) | function | Watch one invoice from the payer's page, by asking the recipient's own wallet every three seconds and proving what it answers |
+| [`WatchOptions`](#thunder-bridge-page-interface-watchoptions) | interface | What a watch may use besides the wallet |
+
+### <a id="thunder-bridge-page-function-decodeinvoice"></a>decodeInvoice
+
+```ts
+function decodeInvoice(bolt11: string): Invoice
+```
+
+Read a BOLT11 invoice without trusting anyone for its contents, an
+undecodable string or a BOLT12 offer yields an invoice with every field null
+
+### <a id="thunder-bridge-page-interface-invoice"></a>Invoice
+
+```ts
+interface Invoice {
+	paymentHash: string | null;
+	descriptionHash: string | null;
+	amountMsat: number | null;
+	issuedAt: number | null;
+	expiresAt: number | null;
+}
+```
+
+What a BOLT11 invoice says about itself, every field null when it does not carry one
+
+### <a id="thunder-bridge-page-interface-nostrreceipts"></a>NostrReceipts
+
+```ts
+interface NostrReceipts {
+  /** From `randomShopId`, it only names you and opens nothing */
+  shopId: string;
+
+  /** Three or more, as `wss` URLs, because relays drop and refuse receipts */
+  relays: string[];
+}
+```
+
+Where a wallet leaves its receipts for you, all of it public
+
+### <a id="thunder-bridge-page-interface-printedcode"></a>PrintedCode
+
+```ts
+interface PrintedCode {
+  /** The Lightning address the payer's phone asks for an invoice */
+  lightningAddress: string;
+
+  leastMsat: number;
+  mostMsat: number;
+
+  /** From `randomId`, because it tells you which label was paid and nobody else anything */
+  id: string;
+
+  /** Where the wallet leaves its receipt, null to ask for none */
+  nostrReceipts: NostrReceipts | null;
+}
+```
+
+What a printed QR says, all of it in the part of the link no server is sent
+
+### <a id="thunder-bridge-page-function-printedlink"></a>printedLink
+
+```ts
+function printedLink(page: string, printed: PrintedCode): string
+```
+
+The link to print, which never expires. `page` is a static page of yours. Throws
+[`SellerWalletError`](#thunder-bridge-page-class-sellerwalleterror) for an address or a range nobody could pay, and it does not ask the wallet
+
+### <a id="thunder-bridge-page-interface-printedpayment"></a>PrintedPayment
+
+```ts
+interface PrintedPayment extends ShownInvoice {
+  printedCodeId: string;
+  nostrReceiptRequest: string | null;
+  preimage: string | null;
+}
+```
+
+What a phone tells the shop, first before it is paid and then again with the preimage
+
+### <a id="thunder-bridge-page-interface-printedpaymentoptions"></a>PrintedPaymentOptions
+
+```ts
+interface PrintedPaymentOptions {
+  /** Show the payer this invoice */
+  show: (invoice: ShownInvoice) => void;
+
+  /**
+   * Send this to your shop, which hands it to `expectPrintedPayment` while
+   * `preimage` is null and to `recordPrintedPayment` once it is not. Pass on what
+   * `recordPrintedPayment` answered. `expectPrintedPayment` answers nothing, so say "recorded" for
+   * it. The payment never waits for this, so the shop may be down
+   */
+  tellShop: (payment: PrintedPayment) => Promise<"recorded" | "refused" | "try-again">;
+
+  /** Where an unfinished payment is remembered, `localStorage` by default */
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+  /** Abort it to stop watching */
+  signal?: AbortSignal;
+}
+```
+
+What your page brings to a printed payment
+
+### <a id="thunder-bridge-page-function-readprintedlink"></a>readPrintedLink
+
+```ts
+function readPrintedLink(link: string): PrintedCode | null
+```
+
+What the link in the address bar says, null when it is not a printed one
+
+### <a id="thunder-bridge-page-function-resumeprintedpayment"></a>resumePrintedPayment
+
+```ts
+async function resumePrintedPayment(
+  printed: PrintedCode,
+  options: PrintedPaymentOptions,
+): Promise<Watched | null>
+```
+
+Pick up a payment this phone left unfinished, for a payer who paid in a wallet app
+and opened the link again. Null when there is none, or when its invoice ran out over a
+day ago and the wallet, asked once more, does not prove it paid
+
+### <a id="thunder-bridge-page-class-sellerwalleterror"></a>SellerWalletError
+
+```ts
+class SellerWalletError extends Error
+```
+
+Thrown when a wallet did not give an invoice that can be proved, `reason` says why
+
+| Member | What it does |
+|---|---|
+| <a id="thunder-bridge-page-class-sellerwalleterror-reason"></a>`readonly reason: WalletReason;` |  |
+
+### <a id="thunder-bridge-page-interface-showninvoice"></a>ShownInvoice
+
+```ts
+interface ShownInvoice {
+  bolt11: string;
+  verifyUrl: string;
+}
+```
+
+The invoice a page shows and where its wallet answers for it
+
+### <a id="thunder-bridge-page-function-startprintedpayment"></a>startPrintedPayment
+
+```ts
+async function startPrintedPayment(
+  printed: PrintedCode,
+  amountMsat: number,
+  options: PrintedPaymentOptions,
+): Promise<Watched>
+```
+
+Pay a printed code from the payer's phone. The invoice comes from the
+recipient's own wallet and is checked here, so the shop does not have to answer
+
+### <a id="thunder-bridge-page-type-watched"></a>Watched
+
+```ts
+type Watched =
+  | { state: "paid"; preimage: string | null }
+  | { state: "expired" }
+  | { state: "stopped" };
+```
+
+How a watch ended. The preimage is the proof to hand your shop, and it is null
+when the shop itself said the order is paid
+
+### <a id="thunder-bridge-page-function-watchinvoice"></a>watchInvoice
+
+```ts
+async function watchInvoice(
+  invoice: ShownInvoice,
+  options: WatchOptions = {},
+): Promise<Watched>
+```
+
+Watch one invoice from the payer's page, by asking the recipient's own wallet
+every three seconds and proving what it answers. A hidden page asks nothing, and
+one that is shown again asks at once. A wallet that answers 429 is left alone for as long as
+its `Retry-After` says, an hour at most, or for 6 to 30 seconds when it names no
+time. An invoice is "expired" only once the wallet, or
+your shop, still says it is unpaid after it ran out.
+
+"paid" here is what the payer sees. Your shop decides on the preimage alone
+
+### <a id="thunder-bridge-page-interface-watchoptions"></a>WatchOptions
+
+```ts
+interface WatchOptions {
+  /**
+   * Ask your shop whether this order is paid. It is used once the wallet gave
+   * three answers in a row that this page could not read. Null says nobody knows yet
+   */
+  askShop?: () => Promise<boolean | null>;
+
+  /** Abort it to stop watching */
+  signal?: AbortSignal;
+}
+```
+
+What a watch may use besides the wallet
+
+## `thunder-bridge/shop`
+
+| Export | Kind | What it is |
+|---|---|---|
+| [`InvoiceAnswer`](#thunder-bridge-shop-type-invoiceanswer) | type | What to show a payer who opened an order's page |
+| [`InvoiceState`](#thunder-bridge-shop-type-invoicestate) | type | Where an invoice stands: `open` is still asked about, `settled` was paid, `written-off` was clearly unpaid an hour or more after it ran out, `unresolved` had no clear answer a day after it ran out and was reported to you |
+| [`NostrReceipts`](#thunder-bridge-shop-interface-nostrreceipts) | interface | Where a wallet leaves its receipts for you, all of it public |
+| [`plainFetch`](#thunder-bridge-shop-const-plainfetch) | const | Plain fetching, for a runtime that cannot pin a connection to the address the guard checked, such as Cloudflare Workers |
+| [`PlainFetchNeededError`](#thunder-bridge-shop-class-plainfetchneedederror) | class | Thrown where a runtime has no way to pin a connection and nobody chose `plainFetch` |
+| [`randomId`](#thunder-bridge-shop-function-randomid) | function | An id to print in place of a label, which says nothing to anybody but you |
+| [`randomShopId`](#thunder-bridge-shop-function-randomshopid) | function | A `shopId` for `NostrReceipts`, made once |
+| [`RelayCursor`](#thunder-bridge-shop-interface-relaycursor) | interface | How far a relay's receipts are read, newest first, all in unix seconds |
+| [`Shop`](#thunder-bridge-shop-class-shop) | class | A shop that takes Lightning with nothing running: a few functions, a small database and a schedule |
+| [`ShopAnswer`](#thunder-bridge-shop-type-shopanswer) | type | What came of a phone's proof |
+| [`ShopConfig`](#thunder-bridge-shop-interface-shopconfig) | interface | What a shop needs, none of which can move money |
+| [`ShopOrder`](#thunder-bridge-shop-interface-shoporder) | interface | One order as the shop's own storage holds it |
+| [`ShopProblem`](#thunder-bridge-shop-type-shopproblem) | type | What a shop is told about and has to look at itself |
+| [`ShopStore`](#thunder-bridge-shop-interface-shopstore) | interface | The storage a shop brings |
+| [`StoredInvoice`](#thunder-bridge-shop-interface-storedinvoice) | interface | One invoice somebody was shown, for an order or for a printed code |
+
+### <a id="thunder-bridge-shop-type-invoiceanswer"></a>InvoiceAnswer
+
+```ts
+type InvoiceAnswer =
+  | { state: "payable"; invoice: ShownInvoice }
+  | { state: "paid" }
+  | { state: "try-again" }
+  | { state: "no-such-order" };
+```
+
+What to show a payer who opened an order's page. `try-again` means there is no invoice to
+show yet, so call `requestInvoice` again in a few seconds. A wallet that can never be used gives
+it too, and the reason is only in the log. `no-such-order` means no order has this id
+
+### <a id="thunder-bridge-shop-type-invoicestate"></a>InvoiceState
+
+```ts
+type InvoiceState = "open" | "settled" | "written-off" | "unresolved";
+```
+
+Where an invoice stands: `open` is still asked about, `settled` was paid, `written-off` was
+clearly unpaid an hour or more after it ran out, `unresolved` had no clear answer a day after it
+ran out and was reported to you
+
+### <a id="thunder-bridge-shop-interface-nostrreceipts"></a>NostrReceipts
+
+```ts
+interface NostrReceipts {
+  /** From `randomShopId`, it only names you and opens nothing */
+  shopId: string;
+
+  /** Three or more, as `wss` URLs, because relays drop and refuse receipts */
+  relays: string[];
+}
+```
+
+Where a wallet leaves its receipts for you, all of it public
+
+### <a id="thunder-bridge-shop-const-plainfetch"></a>plainFetch
+
+```ts
+plainFetch: Send = (url, sent, signal) =>
+  fetch(url, {
+    headers: sent.headers ?? {},
+    redirect: "manual",
+    signal,
+  })
+```
+
+Plain fetching, for a runtime that cannot pin a connection to the address the
+guard checked, such as Cloudflare Workers. Pass it as `walletFetch`. Every hop is still
+checked before it is followed. What you give up is the pin, so a name that starts
+resolving to a private address between the check and the connection is not caught
+
+### <a id="thunder-bridge-shop-class-plainfetchneedederror"></a>PlainFetchNeededError
+
+```ts
+class PlainFetchNeededError extends Error
+```
+
+Thrown where a runtime has no way to pin a connection and nobody chose [`plainFetch`](#thunder-bridge-shop-const-plainfetch)
+
+### <a id="thunder-bridge-shop-function-randomid"></a>randomId
+
+```ts
+function randomId(): string
+```
+
+An id to print in place of a label, which says nothing to anybody but you
+
+### <a id="thunder-bridge-shop-function-randomshopid"></a>randomShopId
+
+```ts
+function randomShopId(): string
+```
+
+A `shopId` for [`NostrReceipts`](#thunder-bridge-shop-interface-nostrreceipts), made once. Its private half is thrown away here,
+because nothing ever has to be signed or read with it
+
+### <a id="thunder-bridge-shop-interface-relaycursor"></a>RelayCursor
+
+```ts
+interface RelayCursor {
+  /** Where the read under way stops */
+  sinceSecs: number;
+
+  /** Where it goes on, null when it reached the end */
+  untilSecs: number | null;
+
+  /** Where the read after it stops */
+  nextSinceSecs: number;
+}
+```
+
+How far a relay's receipts are read, newest first, all in unix seconds
+
+### <a id="thunder-bridge-shop-class-shop"></a>Shop
+
+```ts
+class Shop
+```
+
+A shop that takes Lightning with nothing running: a few functions, a small database and a
+schedule. It mints at the recipient's own wallet, marks an order paid on a
+preimage alone, and finds the payments of closed pages in `reconcile`, which you call
+once a minute
+
+| Member | What it does |
+|---|---|
+| <a id="thunder-bridge-shop-class-shop-createorder"></a>`async createOrder(amount: Amount, reference: string): Promise<string>` | Create an order at a price you set, and get the id its page goes by |
+| <a id="thunder-bridge-shop-class-shop-requestinvoice"></a>`async requestInvoice(orderId: string): Promise<InvoiceAnswer>` | The invoice to show for an order |
+| <a id="thunder-bridge-shop-class-shop-askwhetherpaid"></a>`async askWhetherPaid(orderId: string): Promise<boolean \| null>` | Ask the wallet whether an order is paid when its page could not, and confirm it if so |
+| <a id="thunder-bridge-shop-class-shop-confirmpayment"></a>`async confirmPayment(orderId: string, preimage: unknown): Promise<boolean>` | Confirm an order from the preimage its page got |
+| <a id="thunder-bridge-shop-class-shop-expectprintedpayment"></a>`async expectPrintedPayment(said: unknown): Promise<void>` | Keep an invoice a phone is about to pay, so a page that never comes back is still found |
+| <a id="thunder-bridge-shop-class-shop-recordprintedpayment"></a>`async recordPrintedPayment(said: unknown): Promise<ShopAnswer>` | Record a sale a phone proved |
+| <a id="thunder-bridge-shop-class-shop-reconcile"></a>`async reconcile(): Promise<void>` | One scheduled run: deliver the paid orders not delivered yet, read the wallet's receipts, and ask the wallet about what is still unpaid after them |
+
+### <a id="thunder-bridge-shop-type-shopanswer"></a>ShopAnswer
+
+```ts
+type ShopAnswer = "recorded" | "refused" | "try-again";
+```
+
+What came of a phone's proof. `try-again` means the wallet gave no clear answer, so send the
+proof again
+
+### <a id="thunder-bridge-shop-interface-shopconfig"></a>ShopConfig
+
+```ts
+interface ShopConfig {
+  /** The Lightning address every payment goes to */
+  lightningAddress: string;
+
+  store: ShopStore;
+
+  /**
+   * Hand over what was bought. It is called at least once, so recognise a repeat
+   * by `order.id`, and throw when it did not work to be called again
+   */
+  deliver: (order: ShopOrder) => Promise<void>;
+
+  /** A payment that needs a person. Called at least once each */
+  reportProblem: (problem: ShopProblem) => Promise<void>;
+
+  /** What a printed code may be paid with, null for an `id` you never printed */
+  rangeForPrintedCode?: (id: string) => Range | null | Promise<Range | null>;
+
+  /**
+   * Ask the wallet to publish a Nostr receipt for every payment and read them on the
+   * schedule. A wallet that publishes none is only asked directly. Anyone can read the
+   * amounts too, so leave it out to have none
+   */
+  nostrReceipts?: NostrReceipts;
+
+  /**
+   * How many invoices one `reconcile` asks the wallet about, and how many deliveries it
+   * tries again, 12 of each by default. One question is a request and two lookups, and a free
+   * Workers plan allows 50 of them in a run
+   */
+  maxPerRun?: number;
+
+  /** How many unpaid invoices of printed codes are kept at a time, 100 by default */
+  maxOpenPrinted?: number;
+
+  /** `plainFetch` on a runtime that cannot pin a connection, for every question to the wallet */
+  walletFetch?: Send;
+}
+```
+
+What a shop needs, none of which can move money
+
+### <a id="thunder-bridge-shop-interface-shoporder"></a>ShopOrder
+
+```ts
+interface ShopOrder {
+  /** Made by `createOrder`, impossible to guess, and the same on every delivery attempt */
+  id: string;
+
+  /** What you call this order yourself */
+  reference: string;
+
+  amountMsat: number;
+
+  /** The payment hash of the invoice that paid it, null while it is unpaid */
+  paidWithHash: string | null;
+}
+```
+
+One order as the shop's own storage holds it
+
+### <a id="thunder-bridge-shop-type-shopproblem"></a>ShopProblem
+
+```ts
+type ShopProblem =
+  | { kind: "paid-twice"; order: ShopOrder; paymentHash: string }
+  | { kind: "unresolved"; invoice: StoredInvoice };
+```
+
+What a shop is told about and has to look at itself. `paid-twice` is a second payment of an
+order, through another invoice. `unresolved` is an invoice with no clear answer a day after it
+ran out, or a paid one whose order your storage no longer holds
+
+### <a id="thunder-bridge-shop-interface-shopstore"></a>ShopStore
+
+```ts
+interface ShopStore {
+  addOrder(order: ShopOrder): Promise<void>;
+  order(id: string): Promise<ShopOrder | null>;
+
+  /** True only for an unpaid order whose last lock is over by `nowMs` */
+  lockOrder(orderId: string, nowMs: number, untilMs: number): Promise<boolean>;
+  unlockOrder(orderId: string): Promise<void>;
+
+  /** Only an unpaid order changes, and the same write records that it has to be delivered */
+  markPaid(orderId: string, paymentHash: string, nowMs: number): Promise<boolean>;
+
+  /** Paid orders not delivered yet, the ones tried longest ago first */
+  ordersToDeliver(atMost: number): Promise<ShopOrder[]>;
+
+  /** Record a try at `nowMs`. `ordersToDeliver` leaves the order out once `delivered` is true */
+  recordDelivery(orderId: string, nowMs: number, delivered: boolean): Promise<void>;
+
+  /**
+   * An invoice counts as checked when it is added, so new ones never go before older
+   * ones. False when the payment hash is held already, or when `maxOpenPrinted` is
+   * given and that many open invoices without an order are
+   */
+  addInvoice(invoice: StoredInvoice, nowMs: number, maxOpenPrinted?: number): Promise<boolean>;
+  invoice(paymentHash: string): Promise<StoredInvoice | null>;
+
+  /** The invoices held under any of these payment hashes, up to several hundred at once */
+  invoicesAmong(paymentHashes: string[]): Promise<StoredInvoice[]>;
+
+  /** The newest first */
+  invoicesOf(orderId: string): Promise<StoredInvoice[]>;
+
+  /** Open invoices, the ones checked longest ago first */
+  invoicesToCheck(atMost: number): Promise<StoredInvoice[]>;
+
+  /** True, recording `nowMs`, only when it was last checked at `ifLastCheckedByMs` or before */
+  claimCheck(paymentHash: string, nowMs: number, ifLastCheckedByMs: number): Promise<boolean>;
+
+  /** A settled invoice stays settled */
+  closeInvoice(
+    paymentHash: string,
+    state: Exclude<InvoiceState, "open">,
+    nowMs: number,
+  ): Promise<void>;
+
+  /** Where reading this relay goes on, null when it was never read */
+  relayCursor(relay: string): Promise<RelayCursor | null>;
+  recordRelayCursor(relay: string, cursor: RelayCursor): Promise<void>;
+}
+```
+
+The storage a shop brings. Every method that answers true or false is one
+conditional write, and it has to be: two requests arriving together are told
+apart by which of them was answered true. A time is unix time in the unit its name ends with
+
+### <a id="thunder-bridge-shop-interface-storedinvoice"></a>StoredInvoice
+
+```ts
+interface StoredInvoice {
+	paymentHash: string;
+	amountMsat: number;
+	expiresAtSecs: number;
+	orderId: string | null;
+	printedCodeId: string | null;
+	nostrReceiptRequest: string | null;
+	state: InvoiceState;
+	bolt11: string;
+	verifyUrl: string;
+}
+```
+
+One invoice somebody was shown, for an order or for a printed code. Its
+`verifyUrl` is empty when only the wallet's receipt told of it

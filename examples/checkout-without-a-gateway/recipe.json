@@ -1,0 +1,12 @@
+{
+  "title": "A checkout with no gateway and no server",
+  "intent": "Take small payments into your own wallet from a function, a table and a schedule",
+  "rail": "none",
+  "shows": [
+    "main.ts is the whole shop and names no host, cloudflare.ts and bun.ts only bring a database and a clock",
+    "the price comes from the shop, so a page can only pick what to buy",
+    "an order is paid on a preimage alone, whoever brings it",
+    "sweep finds the payments of closed pages once a minute",
+    "a sale from a printed code is a report, and the wallet has the last word on it"
+  ]
+}

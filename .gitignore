@@ -14,3 +14,4 @@ docs/demo/bundle.js
 skills-lock.json
 .claude/
 .playwright-mcp/
+examples/checkout-without-a-gateway/public/page.js

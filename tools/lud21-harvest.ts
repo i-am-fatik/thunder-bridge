@@ -124,9 +124,9 @@ export function byDomain(addresses: string[]): Map<string, string[]> {
 	return grouped;
 }
 
-async function jsonFrom<T>(send: Send, url: string): Promise<T | null> {
+async function jsonFrom<T>(walletFetch: Send, url: string): Promise<T | null> {
 	try {
-		const answer = await ask(send, url);
+		const answer = await ask(walletFetch, url);
 		if (!answer.ok) {
 			return null;
 		}
@@ -136,11 +136,14 @@ async function jsonFrom<T>(send: Send, url: string): Promise<T | null> {
 	}
 }
 
-export async function measure(send: Send, address: string): Promise<Measured> {
+export async function measure(walletFetch: Send, address: string): Promise<Measured> {
 	const at = address.indexOf("@");
 	const [user, domain] = [address.slice(0, at), address.slice(at + 1)];
 
-	const pay = await jsonFrom<PayRequest>(send, `https://${domain}/.well-known/lnurlp/${user}`);
+	const pay = await jsonFrom<PayRequest>(
+		walletFetch,
+		`https://${domain}/.well-known/lnurlp/${user}`,
+	);
 	if (pay === null || pay.tag !== "payRequest" || !pay.callback) {
 		return { address, verdict: "unreachable", note: "no payRequest" };
 	}
@@ -154,7 +157,7 @@ export async function measure(send: Send, address: string): Promise<Measured> {
 
 	const separator = pay.callback.includes("?") ? "&" : "?";
 	const invoice = await jsonFrom<CallbackInvoice>(
-		send,
+		walletFetch,
 		`${pay.callback}${separator}amount=${amount}`,
 	);
 	if (invoice === null || !invoice.pr) {
@@ -164,7 +167,7 @@ export async function measure(send: Send, address: string): Promise<Measured> {
 		return { address, verdict: "no-verify", note: "invoice carries no verify URL" };
 	}
 
-	const verification = await jsonFrom<Record<string, unknown>>(send, invoice.verify);
+	const verification = await jsonFrom<Record<string, unknown>>(walletFetch, invoice.verify);
 	if (verification === null) {
 		return { address, verdict: "unreachable", note: "verify URL answered nothing readable" };
 	}
@@ -204,12 +207,12 @@ async function inBatches<T, R>(items: T[], run: (item: T) => Promise<R>): Promis
 }
 
 export async function surveyDomain(
-	send: Send,
+	walletFetch: Send,
 	domain: string,
 	addresses: string[],
 ): Promise<DomainRow> {
 	const thin = await Promise.all(
-		addresses.slice(0, THIN_SAMPLE).map((address) => measure(send, address)),
+		addresses.slice(0, THIN_SAMPLE).map((address) => measure(walletFetch, address)),
 	);
 	const settled = verdictOf(thin);
 	if (settled !== "unsettled" || addresses.length <= THIN_SAMPLE) {
@@ -217,19 +220,19 @@ export async function surveyDomain(
 	}
 
 	const deeper = await Promise.all(
-		addresses.slice(THIN_SAMPLE, DEEP_SAMPLE).map((address) => measure(send, address)),
+		addresses.slice(THIN_SAMPLE, DEEP_SAMPLE).map((address) => measure(walletFetch, address)),
 	);
 	const measured = [...thin, ...deeper];
 	return { verdict: verdictOf(measured), denylisted: cannotReleaseAPreimage(domain), measured };
 }
 
-export async function survey(send: Send, surveyedAt: string): Promise<Survey> {
+export async function survey(walletFetch: Send, surveyedAt: string): Promise<Survey> {
 	const addresses = await addressesFromNostr();
 	const grouped = [...byDomain(addresses)].sort();
 	console.warn(`${addresses.length} addresses across ${grouped.length} domains`);
 
 	const rows = await inBatches(grouped, async ([domain, sample]) => {
-		const row = await surveyDomain(send, domain, sample);
+		const row = await surveyDomain(walletFetch, domain, sample);
 		console.warn(`${domain} ${row.verdict}`);
 		return [domain, row] as const;
 	});

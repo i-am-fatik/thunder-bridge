@@ -24,6 +24,7 @@
     "@types/node": "^26.4.0",
     "@types/ws": "^8.18.1",
     "esbuild": "^0.28.2",
+    "miniflare": "5.20261217.1",
     "typescript": "^6",
     "vitest": "^4.1.11"
   },

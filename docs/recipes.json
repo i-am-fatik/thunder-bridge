@@ -2,6 +2,237 @@
 	"reference": "api.md",
 	"recipes": [
 		{
+			"slug": "checkout-without-a-gateway",
+			"title": "A checkout with no gateway and no server",
+			"intent": "Take small payments into your own wallet from a function, a table and a schedule",
+			"rail": "none",
+			"shows": [
+				"main.ts is the whole shop and names no host, cloudflare.ts and bun.ts only bring a database and a clock",
+				"the price comes from the shop, so a page can only pick what to buy",
+				"an order is paid on a preimage alone, whoever brings it",
+				"sweep finds the payments of closed pages once a minute",
+				"a sale from a printed code is a report, and the wallet has the last word on it"
+			],
+			"source": "import { type Msat, sats } from \"thunder-bridge\";\nimport {\n  type InvoiceState,\n  Shop,\n  type ShopConfig,\n  type ShopOrder,\n  type ShopStore,\n  type StoredInvoice,\n} from \"thunder-bridge/shop\";\n\ntype Value = string | number | null;\ntype Row = Record<string, Value>;\n\nexport type Sql = (query: string, ...values: Value[]) => Promise<Row[]>;\n\nexport interface Settings {\n  LIGHTNING_ADDRESS: string;\n  PRINTED_CODES: string;\n  NOSTR_SHOP_ID: string;\n  NOSTR_RELAYS: string;\n}\n\nconst NOT_KNOWN_YET = 202;\nconst PRICES: Record<string, Msat> = { coffee: sats(21) };\n\nexport function shopOn(sql: Sql, settings: Settings, walletFetch?: ShopConfig[\"walletFetch\"]) {\n  const printed: Record<string, { leastSats: number; mostSats: number }> = JSON.parse(\n    settings.PRINTED_CODES,\n  );\n  const store = storeOn(sql);\n  const shop = new Shop({\n    lightningAddress: settings.LIGHTNING_ADDRESS,\n    store,\n    rangeForPrintedCode: (id) => {\n      const range = Object.hasOwn(printed, id) ? printed[id] : undefined;\n      return range === undefined\n        ? null\n        : { least: sats(range.leastSats), most: sats(range.mostSats) };\n    },\n    nostrReceipts:\n      settings.NOSTR_SHOP_ID === \"\"\n        ? undefined\n        : { shopId: settings.NOSTR_SHOP_ID, relays: settings.NOSTR_RELAYS.split(\" \") },\n    deliver: async (order) => {\n      console.log(`order ${order.id} is paid, hand over: ${order.reference}`);\n    },\n    reportProblem: async (problem) => {\n      const [paymentHash, orderId] =\n        problem.kind === \"paid-twice\"\n          ? [problem.paymentHash, problem.order.id]\n          : [problem.invoice.paymentHash, problem.invoice.orderId];\n      await sql(\n        \"INSERT INTO problems (payment_hash, kind, order_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING\",\n        paymentHash,\n        problem.kind,\n        orderId,\n      );\n    },\n    walletFetch,\n  });\n\n  return {\n    fetch: (request: Request) => answer(shop, store, request),\n    reconcile: () => shop.reconcile(),\n  };\n}\n\nasync function answer(shop: Shop, store: ShopStore, request: Request): Promise<Response> {\n  const [, area, id, action] = new URL(request.url).pathname.split(\"/\");\n  const said = request.method === \"POST\" ? await jsonOf(request) : {};\n  const asked = `${request.method} ${area}${id ? \"/id\" : \"\"}${action ? `/${action}` : \"\"}`;\n\n  if (asked === \"POST orders\") {\n    const product = String(said.product);\n    const price = Object.hasOwn(PRICES, product) ? PRICES[product] : undefined;\n    return price === undefined\n      ? Response.json({ error: \"not for sale\" }, { status: 404 })\n      : Response.json({ id: await shop.createOrder(price, product) }, { status: 201 });\n  }\n  if (asked === \"POST orders/id/invoice\") {\n    const order = await store.order(id as string);\n    return Response.json({ ...(await shop.requestInvoice(id as string)), what: order?.reference });\n  }\n  if (asked === \"GET orders/id\") {\n    const paid = await shop.askWhetherPaid(id as string);\n    return Response.json({ paid: paid === true }, { status: paid === null ? NOT_KNOWN_YET : 200 });\n  }\n  if (asked === \"POST orders/id/confirm\") {\n    return Response.json({ paid: await shop.confirmPayment(id as string, said.preimage) });\n  }\n  if (asked === \"POST phone\") {\n    const notPaidYet = said.preimage === null;\n    const heard = notPaidYet\n      ? await shop.expectPrintedPayment(said)\n      : await shop.recordPrintedPayment(said);\n    return Response.json({ answer: heard ?? \"recorded\" });\n  }\n\n  return new Response(\"not found\", { status: 404 });\n}\n\nasync function jsonOf(request: Request): Promise<Record<string, unknown>> {\n  const said: unknown = await request.json().catch(() => null);\n  return Object(said) as Record<string, unknown>;\n}\n\nfunction storeOn(sql: Sql): ShopStore {\n  const wrote = async (query: string, ...values: Value[]) =>\n    (await sql(`${query} RETURNING 1`, ...values)).length > 0;\n\n  return {\n    addOrder: async ({ id, reference, amountMsat }) => {\n      await sql(\n        \"INSERT INTO orders (id, reference, amount_msat) VALUES (?, ?, ?)\",\n        id,\n        reference,\n        amountMsat,\n      );\n    },\n    order: async (id) => {\n      const [row] = await sql(\"SELECT * FROM orders WHERE id = ?\", id);\n      return row === undefined ? null : orderIn(row);\n    },\n    lockOrder: (id, nowMs, untilMs) =>\n      wrote(\n        \"UPDATE orders SET locked_until_ms = ? WHERE id = ? AND paid_with_hash IS NULL AND locked_until_ms <= ?\",\n        untilMs,\n        id,\n        nowMs,\n      ),\n    unlockOrder: async (id) => {\n      await sql(\"UPDATE orders SET locked_until_ms = 0 WHERE id = ?\", id);\n    },\n    markPaid: (id, paymentHash, nowMs) =>\n      wrote(\n        \"UPDATE orders SET paid_with_hash = ?, paid_at_ms = ?, to_deliver = 1 WHERE id = ? AND paid_with_hash IS NULL\",\n        paymentHash,\n        nowMs,\n        id,\n      ),\n    ordersToDeliver: async (atMost) =>\n      (\n        await sql(\"SELECT * FROM orders WHERE to_deliver = 1 ORDER BY tried_at_ms LIMIT ?\", atMost)\n      ).map(orderIn),\n    recordDelivery: async (id, nowMs, delivered) => {\n      await sql(\n        \"UPDATE orders SET tried_at_ms = ?, to_deliver = CASE WHEN ? THEN 0 ELSE to_deliver END WHERE id = ?\",\n        nowMs,\n        delivered ? 1 : 0,\n        id,\n      );\n    },\n    addInvoice: (invoice, nowMs, maxOpenPrinted) =>\n      wrote(\n        `INSERT INTO invoices (payment_hash, order_id, printed_code_id, bolt11, verify_url, amount_msat,\n           expires_at_secs, nostr_receipt_request, state, added_at_ms, checked_at_ms, closed_at_ms)\n         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?\n         WHERE ? > (SELECT count(*) FROM invoices WHERE order_id IS NULL AND state = 'open')\n         ON CONFLICT DO NOTHING`,\n        invoice.paymentHash,\n        invoice.orderId,\n        invoice.printedCodeId,\n        invoice.bolt11,\n        invoice.verifyUrl,\n        invoice.amountMsat,\n        invoice.expiresAtSecs,\n        invoice.nostrReceiptRequest,\n        invoice.state,\n        nowMs,\n        nowMs,\n        invoice.state === \"open\" ? null : nowMs,\n        maxOpenPrinted ?? Number.MAX_SAFE_INTEGER,\n      ),\n    invoice: async (paymentHash) => {\n      const [row] = await sql(\"SELECT * FROM invoices WHERE payment_hash = ?\", paymentHash);\n      return row === undefined ? null : invoiceIn(row);\n    },\n    invoicesAmong: async (paymentHashes) =>\n      (\n        await sql(\n          \"SELECT * FROM invoices WHERE payment_hash IN (SELECT value FROM json_each(?))\",\n          JSON.stringify(paymentHashes),\n        )\n      ).map(invoiceIn),\n    invoicesOf: async (orderId) =>\n      (\n        await sql(\n          \"SELECT * FROM invoices WHERE order_id = ? ORDER BY added_at_ms DESC, rowid DESC\",\n          orderId,\n        )\n      ).map(invoiceIn),\n    invoicesToCheck: async (atMost) =>\n      (\n        await sql(\n          \"SELECT * FROM invoices WHERE state = 'open' ORDER BY checked_at_ms LIMIT ?\",\n          atMost,\n        )\n      ).map(invoiceIn),\n    claimCheck: (paymentHash, nowMs, ifLastCheckedByMs) =>\n      wrote(\n        \"UPDATE invoices SET checked_at_ms = ? WHERE payment_hash = ? AND checked_at_ms <= ?\",\n        nowMs,\n        paymentHash,\n        ifLastCheckedByMs,\n      ),\n    closeInvoice: async (paymentHash, state, nowMs) => {\n      await sql(\n        \"UPDATE invoices SET state = ?, closed_at_ms = ? WHERE payment_hash = ? AND state <> 'settled'\",\n        state,\n        nowMs,\n        paymentHash,\n      );\n    },\n    relayCursor: async (relay) => {\n      const [row] = await sql(\"SELECT * FROM relays WHERE url = ?\", relay);\n      return row === undefined\n        ? null\n        : {\n            sinceSecs: Number(row.since_secs),\n            untilSecs: row.until_secs === null ? null : Number(row.until_secs),\n            nextSinceSecs: Number(row.next_since_secs),\n          };\n    },\n    recordRelayCursor: async (relay, { sinceSecs, untilSecs, nextSinceSecs }) => {\n      await sql(\n        `INSERT INTO relays (url, since_secs, until_secs, next_since_secs) VALUES (?, ?, ?, ?)\n         ON CONFLICT (url) DO UPDATE SET\n           since_secs = excluded.since_secs, until_secs = excluded.until_secs,\n           next_since_secs = excluded.next_since_secs`,\n        relay,\n        sinceSecs,\n        untilSecs,\n        nextSinceSecs,\n      );\n    },\n  };\n}\n\nfunction orderIn(row: Row): ShopOrder {\n  return {\n    id: String(row.id),\n    reference: String(row.reference),\n    amountMsat: Number(row.amount_msat),\n    paidWithHash: textOrNull(row.paid_with_hash),\n  };\n}\n\nfunction invoiceIn(row: Row): StoredInvoice {\n  return {\n    paymentHash: String(row.payment_hash),\n    orderId: textOrNull(row.order_id),\n    printedCodeId: textOrNull(row.printed_code_id),\n    bolt11: String(row.bolt11),\n    verifyUrl: String(row.verify_url),\n    amountMsat: Number(row.amount_msat),\n    expiresAtSecs: Number(row.expires_at_secs),\n    nostrReceiptRequest: textOrNull(row.nostr_receipt_request),\n    state: row.state as InvoiceState,\n  };\n}\n\nfunction textOrNull(value: Value | undefined): string | null {\n  return typeof value === \"string\" ? value : null;\n}\n",
+			"calls": [
+				{
+					"name": "Msat",
+					"line": 1,
+					"anchor": "thunder-bridge-type-msat"
+				},
+				{
+					"name": "sats",
+					"line": 1,
+					"anchor": "thunder-bridge-function-sats"
+				},
+				{
+					"name": "InvoiceState",
+					"line": 3,
+					"anchor": "thunder-bridge-shop-type-invoicestate"
+				},
+				{
+					"name": "Shop",
+					"line": 4,
+					"anchor": "thunder-bridge-shop-class-shop"
+				},
+				{
+					"name": "ShopConfig",
+					"line": 5,
+					"anchor": "thunder-bridge-shop-interface-shopconfig"
+				},
+				{
+					"name": "ShopOrder",
+					"line": 6,
+					"anchor": "thunder-bridge-shop-interface-shoporder"
+				},
+				{
+					"name": "ShopStore",
+					"line": 7,
+					"anchor": "thunder-bridge-shop-interface-shopstore"
+				},
+				{
+					"name": "StoredInvoice",
+					"line": 8,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "Msat",
+					"line": 24,
+					"anchor": "thunder-bridge-type-msat"
+				},
+				{
+					"name": "sats",
+					"line": 24,
+					"anchor": "thunder-bridge-function-sats"
+				},
+				{
+					"name": "ShopConfig",
+					"line": 26,
+					"anchor": "thunder-bridge-shop-interface-shopconfig"
+				},
+				{
+					"name": "Shop",
+					"line": 31,
+					"anchor": "thunder-bridge-shop-class-shop"
+				},
+				{
+					"name": "sats",
+					"line": 38,
+					"anchor": "thunder-bridge-function-sats"
+				},
+				{
+					"name": "ShopOrder.id",
+					"line": 45,
+					"anchor": "thunder-bridge-shop-interface-shoporder"
+				},
+				{
+					"name": "ShopOrder.reference",
+					"line": 45,
+					"anchor": "thunder-bridge-shop-interface-shoporder"
+				},
+				{
+					"name": "ShopOrder.id",
+					"line": 50,
+					"anchor": "thunder-bridge-shop-interface-shoporder"
+				},
+				{
+					"name": "StoredInvoice.orderId",
+					"line": 51,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "StoredInvoice.paymentHash",
+					"line": 51,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "Shop.reconcile",
+					"line": 64,
+					"anchor": "thunder-bridge-shop-class-shop-reconcile"
+				},
+				{
+					"name": "Shop",
+					"line": 68,
+					"anchor": "thunder-bridge-shop-class-shop"
+				},
+				{
+					"name": "ShopStore",
+					"line": 68,
+					"anchor": "thunder-bridge-shop-interface-shopstore"
+				},
+				{
+					"name": "Shop.createOrder",
+					"line": 78,
+					"anchor": "thunder-bridge-shop-class-shop-createorder"
+				},
+				{
+					"name": "ShopStore.order",
+					"line": 81,
+					"anchor": "thunder-bridge-shop-interface-shopstore"
+				},
+				{
+					"name": "Shop.requestInvoice",
+					"line": 82,
+					"anchor": "thunder-bridge-shop-class-shop-requestinvoice"
+				},
+				{
+					"name": "ShopOrder.reference",
+					"line": 82,
+					"anchor": "thunder-bridge-shop-interface-shoporder"
+				},
+				{
+					"name": "Shop.askWhetherPaid",
+					"line": 85,
+					"anchor": "thunder-bridge-shop-class-shop-askwhetherpaid"
+				},
+				{
+					"name": "Shop.confirmPayment",
+					"line": 89,
+					"anchor": "thunder-bridge-shop-class-shop-confirmpayment"
+				},
+				{
+					"name": "Shop.expectPrintedPayment",
+					"line": 94,
+					"anchor": "thunder-bridge-shop-class-shop-expectprintedpayment"
+				},
+				{
+					"name": "Shop.recordPrintedPayment",
+					"line": 95,
+					"anchor": "thunder-bridge-shop-class-shop-recordprintedpayment"
+				},
+				{
+					"name": "ShopStore",
+					"line": 107,
+					"anchor": "thunder-bridge-shop-interface-shopstore"
+				},
+				{
+					"name": "StoredInvoice.paymentHash",
+					"line": 160,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "StoredInvoice.orderId",
+					"line": 161,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "StoredInvoice.printedCodeId",
+					"line": 162,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "ShownInvoice.bolt11",
+					"line": 163,
+					"anchor": "thunder-bridge-page-interface-showninvoice"
+				},
+				{
+					"name": "ShownInvoice.verifyUrl",
+					"line": 164,
+					"anchor": "thunder-bridge-page-interface-showninvoice"
+				},
+				{
+					"name": "StoredInvoice.amountMsat",
+					"line": 165,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "StoredInvoice.expiresAtSecs",
+					"line": 166,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "StoredInvoice.nostrReceiptRequest",
+					"line": 167,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "StoredInvoice.state",
+					"line": 168,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "StoredInvoice.state",
+					"line": 171,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "ShopOrder",
+					"line": 239,
+					"anchor": "thunder-bridge-shop-interface-shoporder"
+				},
+				{
+					"name": "StoredInvoice",
+					"line": 248,
+					"anchor": "thunder-bridge-shop-interface-storedinvoice"
+				},
+				{
+					"name": "InvoiceState",
+					"line": 258,
+					"anchor": "thunder-bridge-shop-type-invoicestate"
+				}
+			]
+		},
+		{
 			"slug": "fiat-checkout",
 			"title": "A price named in dollars, paid in bitcoin",
 			"intent": "Charge 0.21 USD without ever converting it yourself",

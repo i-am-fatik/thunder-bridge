@@ -1,5 +1,5 @@
 import { decodeInvoice, preimageMatchesHash } from "../../core/bolt11.js";
-import { type WalletReason, WalletRefused } from "../../core/refusal.js";
+import { SellerWalletError, type WalletReason } from "../../core/refusal.js";
 import { seal, sealFor, unsealFor } from "../../core/sealed.js";
 import type { Amount } from "./amount.js";
 import type { ThunderBridge } from "./client.js";
@@ -81,13 +81,13 @@ export function nwcConnection(uri: string): NwcConnection {
   const relays = parsed.searchParams.getAll("relay");
 
   if (!HEX_32_BYTES.test(walletPubkey)) {
-    throw new WalletRefused("address-unusable", "an nwc uri names a 32-byte wallet pubkey");
+    throw new SellerWalletError("address-unusable", "an nwc uri names a 32-byte wallet pubkey");
   }
   if (!HEX_32_BYTES.test(secret)) {
-    throw new WalletRefused("address-unusable", "an nwc uri carries a 32-byte hex secret");
+    throw new SellerWalletError("address-unusable", "an nwc uri carries a 32-byte hex secret");
   }
   if (relays.length === 0 || !relays.every(isSecureRelay)) {
-    throw new WalletRefused("address-unusable", "every nwc relay has to be a wss URL");
+    throw new SellerWalletError("address-unusable", "every nwc relay has to be a wss URL");
   }
 
   return { walletPubkey: walletPubkey.toLowerCase(), relays, secret: secret.toLowerCase() };
@@ -110,10 +110,13 @@ export async function nwcInvoice(
   const issued = decodeInvoice(bolt11);
 
   if (issued.paymentHash === null || issued.expiresAt === null) {
-    throw new WalletRefused("invoice-refused", "the nwc wallet issued an invoice we cannot decode");
+    throw new SellerWalletError(
+      "invoice-refused",
+      "the nwc wallet issued an invoice we cannot decode",
+    );
   }
   if (issued.amountMsat !== amountMsat) {
-    throw new WalletRefused(
+    throw new SellerWalletError(
       "invoice-refused",
       `the nwc wallet issued an invoice for ${issued.amountMsat} msat, not ${amountMsat}`,
     );
@@ -157,16 +160,19 @@ export async function nwcHoldInvoice(
   const issued = decodeInvoice(bolt11);
 
   if (issued.paymentHash === null || issued.expiresAt === null) {
-    throw new WalletRefused("invoice-refused", "the nwc wallet held an invoice we cannot decode");
+    throw new SellerWalletError(
+      "invoice-refused",
+      "the nwc wallet held an invoice we cannot decode",
+    );
   }
   if (issued.paymentHash.toLowerCase() !== held.paymentHash.toLowerCase()) {
-    throw new WalletRefused(
+    throw new SellerWalletError(
       "invoice-refused",
       `the nwc wallet held ${issued.paymentHash} rather than the ${held.paymentHash} asked for`,
     );
   }
   if (issued.amountMsat !== held.amountMsat) {
-    throw new WalletRefused(
+    throw new SellerWalletError(
       "invoice-refused",
       `the nwc wallet held an invoice for ${issued.amountMsat} msat, not ${held.amountMsat}`,
     );
@@ -216,7 +222,7 @@ export async function nwcPay(
 ): Promise<string> {
   const owed = decodeInvoice(bolt11);
   if (owed.paymentHash === null) {
-    throw new WalletRefused("invoice-refused", "the invoice to pay carries no payment hash");
+    throw new SellerWalletError("invoice-refused", "the invoice to pay carries no payment hash");
   }
 
   const answered = await askWallet(connection, "pay_invoice", { invoice: bolt11 }, timeoutMs);
@@ -292,7 +298,7 @@ export async function nwcVerifyUrl(
 /**
  * One NIP-47 call, for a method this SDK does not wrap. The wallet's own info
  * event lists what it will answer, and anything it refuses comes back as a
- * `WalletRefused` whose `reason` says which kind of refusal it was
+ * `SellerWalletError` whose `reason` says which kind of refusal it was
  */
 export async function askWallet(
   connection: NwcConnection,
@@ -319,7 +325,7 @@ export async function askWallet(
 function resultOf(said: Record<string, unknown>, method: string): Record<string, unknown> {
   const failure = said.error as { code?: string; message?: string } | null | undefined;
   if (failure) {
-    throw new WalletRefused(
+    throw new SellerWalletError(
       REFUSAL_BY_CODE[failure.code ?? ""] ?? "invoice-refused",
       `the nwc wallet refused ${method}: ${failure.code ?? "unknown"} ${failure.message ?? ""}`.trim(),
     );
@@ -327,7 +333,10 @@ function resultOf(said: Record<string, unknown>, method: string): Record<string,
 
   const result = said.result;
   if (result === null || typeof result !== "object") {
-    throw new WalletRefused("invoice-refused", `the nwc wallet answered ${method} with no result`);
+    throw new SellerWalletError(
+      "invoice-refused",
+      `the nwc wallet answered ${method} with no result`,
+    );
   }
 
   return result as Record<string, unknown>;
@@ -352,7 +361,7 @@ async function overFirstRelayThatAnswers(
     }
   }
 
-  throw new WalletRefused("unreachable", `no nwc relay answered: ${String(lastFailure)}`);
+  throw new SellerWalletError("unreachable", `no nwc relay answered: ${String(lastFailure)}`);
 }
 
 function overRelay(
@@ -463,7 +472,7 @@ function parsedUri(uri: string): URL {
     }
     return parsed;
   } catch {
-    throw new WalletRefused("address-unusable", `an nwc uri starts with ${SCHEME}//`);
+    throw new SellerWalletError("address-unusable", `an nwc uri starts with ${SCHEME}//`);
   }
 }
 

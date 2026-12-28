@@ -402,6 +402,29 @@ Four limits remain.
   about an invoice you were given, none about one you were refused. Proving an invoice
   belongs to an address never proves the address belongs to whoever you think it does.
 
+## Without a gateway
+
+`thunder-bridge/shop` and `thunder-bridge/page` leave the gateway out. The payer's page asks
+the recipient's wallet, and the shop marks an order paid on the preimage alone, whoever
+brings it. The gateway's rows in the table above fall away, the other two stay.
+
+- **An order is as strong as before.** The shop asked for the invoice itself and holds its
+  payment hash, so a page, a receipt or a stranger can only bring the preimage or fail.
+- **A sale from a printed code is a report.** The payer's phone asked for that invoice. The
+  shop checks the amount, the commitment and that your wallet names the invoice, which stops
+  a payment made to somebody else's node. A payer with an account at your own wallet provider
+  may still pay themselves and pass. Such a sale never starts a delivery, and the
+  recipient's wallet has the last word on it, never the payer's screen.
+- **The wallet provider sees the payer's IP address**, because their page asks it directly.
+- **Receipts are public.** With `nostrReceipts` set, the wallet publishes a Nostr receipt for every
+  payment. It carries the amount and a random id, never a label or an order, and anyone who
+  collects them can add up the sales. Leave `nostrReceipts` out to have none.
+- **Whoever controls the function can change the address** that later payments go to. Nothing
+  it holds can spend what was already received.
+- **A closed page is found by the schedule**, so once a minute at best. An invoice is asked
+  about until an hour after it runs out, longer while the wallet gives no clear answer, and
+  after a day it is reported to you as unresolved.
+
 ## Webhooks in full
 
 ### What the route does

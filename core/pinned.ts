@@ -1,10 +1,12 @@
-import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:https";
 
 import type { Send, Verified } from "./outbound.ts";
+import { PlainFetchNeededError } from "./refusal.ts";
 
 const HTTPS_PORT = 443;
 const CARRIES_NO_BODY = [204, 205, 304];
+const CANNOT_PIN = "ERR_OPTION_NOT_IMPLEMENTED";
 
 export const pinnedToTheAddressWeVerified: Send = async (url, sent, signal, at) => {
 	const asked = new URL(url);
@@ -21,7 +23,7 @@ export const pinnedToTheAddressWeVerified: Send = async (url, sent, signal, at) 
 			return;
 		}
 
-		const call = request(reaching(asked, sent, at, first), (answer: IncomingMessage) => {
+		const call = pinning(request, reaching(asked, sent, at, first), (answer) => {
 			const status = answer.statusCode ?? 502;
 			try {
 				settle(
@@ -47,6 +49,20 @@ export const pinnedToTheAddressWeVerified: Send = async (url, sent, signal, at) 
 		call.end();
 	});
 };
+
+function pinning(
+	request: typeof import("node:https").request,
+	options: RequestOptions,
+	answered: (answer: IncomingMessage) => void,
+): ClientRequest {
+	try {
+		return request(options, answered);
+	} catch (refused: unknown) {
+		throw (refused as { code?: unknown }).code === CANNOT_PIN
+			? new PlainFetchNeededError(refused)
+			: refused;
+	}
+}
 
 function reaching(
 	asked: URL,
