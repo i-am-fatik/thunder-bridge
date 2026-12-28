@@ -38,7 +38,7 @@ const ISO_4217_MINOR_UNITS: Record<string, number> = {
  * tenth of itself, and a payment library that guesses at this is a payment library
  * that moves the wrong amount.
  */
-export function minorUnitsOf(currency: string): number {
+export function decimalsOf(currency: string): number {
   const digits = ISO_4217_MINOR_UNITS[currency.toUpperCase()];
   if (digits === undefined) {
     throw new AmountError(
@@ -51,6 +51,6 @@ export function minorUnitsOf(currency: string): number {
 }
 
 /** The scale that minor unit implies, so 100 for a crown, 1 for a yen, 1000 for a dinar */
-export function minorScaleOf(currency: string): number {
-  return 10 ** minorUnitsOf(currency);
+export function minorUnitsPerMajor(currency: string): number {
+  return 10 ** decimalsOf(currency);
 }

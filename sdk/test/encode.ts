@@ -11,7 +11,7 @@ export interface InvoiceFields {
   expirySecs?: number;
   network?: string;
   hrpAmount?: string;
-  issuedAt?: number;
+  issuedAtSecs?: number;
 }
 
 /**
@@ -24,7 +24,7 @@ export function bolt11(fields: InvoiceFields): string {
     ? bytesToWords(new TextEncoder().encode(fields.description))
     : [];
   const data = [
-    ...timestampWords(fields.issuedAt ?? Math.floor(Date.now() / 1000)),
+    ...timestampWords(fields.issuedAtSecs ?? Math.floor(Date.now() / 1000)),
     1,
     1,
     20,
@@ -41,9 +41,9 @@ export function bolt11(fields: InvoiceFields): string {
   return `${hrp}1${toChars([...data, ...checksum(hrp, data)])}`;
 }
 
-function timestampWords(issuedAt: number): number[] {
+function timestampWords(issuedAtSecs: number): number[] {
   const words: number[] = [];
-  for (let left = issuedAt, at = 0; at < 7; at++, left = Math.floor(left / 32)) words.unshift(left % 32);
+  for (let left = issuedAtSecs, at = 0; at < 7; at++, left = Math.floor(left / 32)) words.unshift(left % 32);
   return words;
 }
 

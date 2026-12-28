@@ -1,7 +1,7 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { bytesToHex, hexToBytes } from "../../core/bytes.js";
-import { sha256 } from "../../core/sha256.js";
 import { type WatchOptions, type Watched, watchInvoice } from "../src/page";
 import { bolt11 } from "./encode";
 
@@ -46,7 +46,7 @@ function watching(wallet: Wallet, options: WatchOptions = {}): { ended: () => Wa
   const invoice = bolt11({
     paymentHash: bytesToHex(sha256(hexToBytes(PREIMAGE))),
     amountMsat: 21_000,
-    issuedAt: NOW / 1000,
+    issuedAtSecs: NOW / 1000,
     expirySecs: EXPIRES_IN_SECS,
   });
   let ended: Watched | null = null;

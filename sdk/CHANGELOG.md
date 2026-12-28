@@ -13,6 +13,91 @@ Every version up to 0.7.0 was unpublished from npm on 2026-08-02, so nothing bel
 this one is installable, and none of those numbers can ever be reused. npm never
 releases a version number once it has been published.
 
+## 4.0.0
+
+The gateway is gone, and everything that only worked through it. The payer's page asks the
+recipient's wallet and the shop believes the preimage, with nothing of anyone's in between.
+
+3.0.1 is the last version on npm with a gateway, bank transfers and NWC. It stays there and gets
+no more fixes. One fault stays in it: `serve.nwcVerify` and `nwcSettlement` take the wallet's
+preimage as proof of payment, and NIP-47 lets a wallet return it for an invoice nobody has paid
+yet. Do not take NWC payments with it.
+
+### Added
+
+- `thunder-bridge/shop`, a checkout with no gateway. `Shop` takes orders and printed codes
+  over a storage you bring, marks an order paid on a preimage alone, and finds the payments
+  of closed pages in `reconcile`, which you call once a minute.
+- `thunder-bridge/page`, the payer's page of such a shop. `watchInvoice` asks the recipient's
+  wallet every three seconds and proves the answer, `startPrintedPayment` pays a printed QR even while
+  the shop is down.
+- `plainFetch`, for a runtime that cannot pin a connection, such as Cloudflare Workers. Pass
+  it to `invoiceFrom` or `Shop` by name. Without it such a runtime now gets a
+  `PlainFetchNeededError` that says so.
+- Nostr receipts, off unless you set `nostrReceipts`. They are public, so anyone can add up your
+  sales.
+- A recipe, `examples/checkout-without-a-gateway`, that runs on Cloudflare Workers with D1 or
+  on Bun with its own SQLite.
+
+### Removed
+
+- **Breaking.** The entry point `thunder-bridge/bank`, with `bankAgent`, `fioStatement`,
+  `BankAgentConfig`, `BankOrder`, `BankTransfer`, `BankTransferParams`, `BankVerifyConfig`, `Credit`,
+  `FioConfig` and `Statement`. Nothing replaces it. 3.0.1 is the last version that had it.
+- **Breaking.** The entry point `thunder-bridge/nwc`, with `askWallet`, `nwcConnection`,
+  `nwcHoldInvoice`, `nwcInvoice`, `nwcPay`, `nwcSettlement`, `nwcVerifyUrl`, `NwcConnection`,
+  `NwcInvoice`, `NwcRailConfig` and `NwcVerifyConfig`. Nothing replaces it. 3.0.1 is the last
+  version that had it.
+- **Breaking.** `spdToSvg` and `spdToDataUrl` from `thunder-bridge/qr`, the Czech bank QR. `qrToSvg`
+  and `qrToDataUrl` still draw any text you give them.
+- **Breaking.** From `thunder-bridge`, everything below.
+
+| Removed | Use instead |
+|---|---|
+| `ThunderBridge`, `ThunderBridgeOptions`, `Gateways`, `GatewaysOptions` | `Shop` |
+| `PaymentRequest`, `PaymentRequestInit`, `PaymentRequestOptions` | `shop.requestInvoice` on the server, `watchInvoice` on the page |
+| `Charge`, `CreateOptions`, `Quote`, `Minted`, `MintedPayment`, `Payment`, `PaymentStatus`, `Priced`, `Order`, `Leg` | `shop.createOrder` and `shop.requestInvoice` |
+| `Held`, `WaitOptions`, `FollowOptions`, `AttendOptions`, `Handover`, `WatchedPayment` | `watchInvoice` on the page, `shop.reconcile` on the schedule |
+| `Settlement`, `WebhookHandlers`, `WebhookOptions`, `WebhookCredential`, `Serve`, `Handler` | `deliver` in the settings of `Shop` |
+| `Rail`, `Rails`, `RailConfig`, `LightningRailConfig`, `LightningRailSettings` | `Shop` |
+| `LightningVerifyConfig`, `VerifyThrough`, `VerifyPath`, `Relayed`, `relayedVerifyUrl`, `answerVerifyChallenge` | nothing, the wallet is asked directly |
+| `TriggerConfig`, `TriggerSettings`, `SocketTicket`, `TicketOptions`, `WatchTicketConfig` | nothing, a shop learns of a payment from the page or on its next run |
+| `proveOrigin`, `UnverifiedRecipientError`, `Provable` | nothing to call, `Shop` checks every invoice before it is shown |
+| `proveSettlement`, `agreesWithItself`, `SelfConsistent` | `shop.askWhetherPaid`, or `preimageMatchesHash` for a preimage you hold |
+| `proveWrapped`, `wrapFeeCeiling`, `WrapAllowance`, `WrapRefusedError`, `WrapRefusalCode` | nothing |
+| `seal`, `unseal` | nothing, no server of ours holds anything of yours |
+| `ProblemError`, `GatewayCheatError`, `GatewayCheatCode`, `IdempotencyConflictError`, `IdempotencyConflict` | nothing, no gateway answers any more |
+| `BankRailConfig`, `BankVerifyConfig`, `NwcConnection`, `NwcRailConfig`, `NwcVerifyConfig` | nothing |
+
+- `openapi.yaml` is no longer in the package, because there is no server it describes.
+- The recipes `tip-jar`, `pay-me`, `fiat-checkout`, `resume-a-wait`, `watch-a-place` and
+  `run-a-gateway`. `checkout-without-a-gateway` covers the first four, a printed QR in it covers
+  `watch-a-place`, and nothing replaces `run-a-gateway`.
+
+### Changed
+
+- **Breaking.** Six names say more, and the code behind them is the same.
+
+| In 3.0.1 | Now |
+|---|---|
+| `Range` | `AmountRange` |
+| `Send` | `WalletFetch` |
+| `minorUnitsOf` | `decimalsOf` |
+| `minorScaleOf` | `minorUnitsPerMajor` |
+| `expiresAt` of an invoice | `expiresAtSecs` |
+| `issuedAt` of an invoice | `issuedAtSecs` |
+
+- **Breaking.** `NoWalletAvailableError` is a plain error and no longer a `ProblemError`, so it has no
+  `status`, `type`, `title` or `detail`. Its name and its `wallets` are as they were.
+- **Breaking.** Node 22.12 is the oldest supported, the oldest one the tests run on.
+- **Breaking.** The package ships ES modules only. `require("thunder-bridge")` still works, because
+  every supported Node loads an ES module that way, though 22.12 prints a warning that it is
+  experimental. In a CommonJS file TypeScript takes the import from 5.8 on, under `module: nodenext`,
+  and refuses it under `node16` and `node18`.
+- **Breaking.** A `Send` of your own gets no `method` and no `body` in `sent`, and `accept` is the only
+  header there. Every request to a wallet is a GET.
+- `structured-headers` and `@noble/ciphers` are no longer installed with the package.
+
 ## 3.0.2
 
 ### Changed

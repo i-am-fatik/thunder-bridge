@@ -1,4 +1,4 @@
-import { minorScaleOf, minorUnitsOf } from "./currency.js";
+import { decimalsOf, minorUnitsPerMajor } from "./currency.js";
 import { AmountError } from "./errors.js";
 import { medianOf, msatFor, type Ticker } from "./price.js";
 
@@ -19,13 +19,22 @@ export type Msat = number & { readonly [brand]: "Msat" };
 
 /**
  * What a payment is worth. A `Msat` is a price known now, and a function is one
- * worked out when the invoice is minted, which is what a fiat price has to be.
+ * worked out when `Shop` creates the order or `invoiceFrom` mints, as a fiat price is.
  *
  * Build one with `sats`, `msat` or `fiat`
  */
 export type Amount = Msat | (() => Msat | Promise<Msat>);
 
-/** How a fiat price is turned into millisatoshi at the moment of minting */
+/**
+ * What a printed code may be paid with. Both ends are asked each time a payment is
+ * checked, so a fiat range moves with the rate
+ */
+export interface AmountRange {
+  least: Amount;
+  most: Amount;
+}
+
+/** How a fiat price is turned into millisatoshi */
 export interface FiatOptions {
   /**
    * Where the rate comes from, the median of the four MiCA authorised venues by
@@ -35,9 +44,9 @@ export interface FiatOptions {
   rate?: Ticker;
 
   /**
-   * What you add over the rate, in basis points, none by default. A Lightning
-   * invoice lives an hour and a bank transfer takes days, so a shop pricing in
-   * fiat carries that volatility whether or not it charges for it
+   * What you add over the rate, in basis points, none by default. The rate moves
+   * while an order waits to be paid, so a shop pricing in fiat carries that volatility
+   * whether or not it charges for it
    */
   spreadBps?: number;
 }
@@ -64,7 +73,7 @@ export function msat(exact: number): Msat {
 }
 
 /**
- * A price named in fiat, converted when the invoice is minted rather than now.
+ * A price named in fiat, converted when `Shop` creates the order or `invoiceFrom` mints.
  *
  * Name it as a string and it is read digit by digit, exactly. Name it as a
  * number and it is rounded to the currency's ISO 4217 minor unit, because
@@ -77,8 +86,7 @@ export function msat(exact: number): Msat {
  *
  * The answer is rounded up to a whole satoshi, because a wallet issues an
  * invoice in satoshi and refuses a fraction of one. Up rather than down, so the
- * rounding is never the shop's loss. `msatFor` is the raw conversion, for a rail
- * that has no invoice to round for
+ * rounding is never the shop's loss. `msatFor` is the raw conversion
  */
 export function fiat(
   major: number | string,
@@ -104,9 +112,9 @@ export async function amountNow(amount: Amount): Promise<Msat> {
 }
 
 function minorFrom(major: number | string, currency: string): number {
-  const digits = minorUnitsOf(currency);
+  const digits = decimalsOf(currency);
   if (typeof major === "number") {
-    return payable(Math.round(major * minorScaleOf(currency)), major, currency);
+    return payable(Math.round(major * minorUnitsPerMajor(currency)), major, currency);
   }
 
   const parsed = /^(\d+)(?:[.,](\d+))?$/.exec(major.trim());

@@ -20,11 +20,11 @@ test("every export carries the TSDoc the reference is made of", () => {
 	expect(missing).toEqual([]);
 });
 
-test("the client's own methods are listed, because that is where the surface lives now", () => {
+test("a class's own methods are listed, because that is where the surface lives", () => {
 	for (const member of [
-		"requestPayment(asked: PaymentRequestInit)",
-		"mint(charge: Charge",
-		"settled(held: Held",
+		"createOrder(amount: Amount, reference: string)",
+		"confirmPayment(orderId: string, preimage: unknown)",
+		"reconcile(): Promise<void>",
 	]) {
 		expect(reference).toContain(member);
 	}
@@ -91,13 +91,12 @@ test("a name the prose backticks is a link when the door exports it, so nobody g
 });
 
 test("an interface whose base is not published shows the base's fields rather than its name", () => {
-	expect(reference).toContain("interface MintedPayment {");
-	expect(reference).not.toContain("extends Reported");
-	for (const inherited of ["\tid: string;", "\tsealed: string | null;"]) {
-		expect(reference).toContain(inherited);
+	const [, kept] = reference.match(/^interface StoredInvoice \{\n([\s\S]*?)^\}/m) ?? [];
+	for (const inherited of ["\tbolt11: string;", "\tverifyUrl: string;"]) {
+		expect(kept).toContain(inherited);
 	}
 });
 
 test("an interface whose base is published keeps the extends, because the reader can follow it", () => {
-	expect(reference).toContain("interface GatewaysOptions extends ThunderBridgeOptions");
+	expect(reference).toContain("interface PrintedPayment extends ShownInvoice");
 });

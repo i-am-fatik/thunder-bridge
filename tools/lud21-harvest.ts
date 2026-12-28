@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { cannotReleaseAPreimage } from "../core/lnurl.ts";
-import { ask, type Send } from "../core/outbound.ts";
+import { ask, type WalletFetch } from "../core/outbound.ts";
 import { pinnedToTheAddressWeVerified } from "../core/pinned.ts";
 
 const RELAYS = [
@@ -124,7 +124,7 @@ export function byDomain(addresses: string[]): Map<string, string[]> {
 	return grouped;
 }
 
-async function jsonFrom<T>(walletFetch: Send, url: string): Promise<T | null> {
+async function jsonFrom<T>(walletFetch: WalletFetch, url: string): Promise<T | null> {
 	try {
 		const answer = await ask(walletFetch, url);
 		if (!answer.ok) {
@@ -136,7 +136,7 @@ async function jsonFrom<T>(walletFetch: Send, url: string): Promise<T | null> {
 	}
 }
 
-export async function measure(walletFetch: Send, address: string): Promise<Measured> {
+export async function measure(walletFetch: WalletFetch, address: string): Promise<Measured> {
 	const at = address.indexOf("@");
 	const [user, domain] = [address.slice(0, at), address.slice(at + 1)];
 
@@ -207,7 +207,7 @@ async function inBatches<T, R>(items: T[], run: (item: T) => Promise<R>): Promis
 }
 
 export async function surveyDomain(
-	walletFetch: Send,
+	walletFetch: WalletFetch,
 	domain: string,
 	addresses: string[],
 ): Promise<DomainRow> {
@@ -226,7 +226,7 @@ export async function surveyDomain(
 	return { verdict: verdictOf(measured), denylisted: cannotReleaseAPreimage(domain), measured };
 }
 
-export async function survey(walletFetch: Send, surveyedAt: string): Promise<Survey> {
+export async function survey(walletFetch: WalletFetch, surveyedAt: string): Promise<Survey> {
 	const addresses = await addressesFromNostr();
 	const grouped = [...byDomain(addresses)].sort();
 	console.warn(`${addresses.length} addresses across ${grouped.length} domains`);

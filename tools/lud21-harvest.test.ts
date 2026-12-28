@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 
-import type { Send } from "../core/outbound.ts";
+import type { WalletFetch } from "../core/outbound.ts";
 import {
 	byDomain,
 	lud16Of,
@@ -64,7 +64,7 @@ const WELL_KNOWN = "https://wallet.example/.well-known/lnurlp/someone";
 const CALLBACK = "https://wallet.example/callback";
 const VERIFY = "https://wallet.example/verify/abc";
 
-function answering(routes: Record<string, unknown>): Send {
+function answering(routes: Record<string, unknown>): WalletFetch {
 	return async (url) => {
 		const body = routes[url];
 		return body === undefined ? new Response("no route", { status: 404 }) : Response.json(body);

@@ -4,15 +4,11 @@ const HTTP_TIMEOUT_MS = 15_000;
 const LOOKUP_TIMEOUT_MS = 5_000;
 const HOPS_FOLLOWED = 2;
 const REDIRECTS = [301, 302, 303, 307, 308];
-const KEEPS_THE_METHOD = [307, 308];
-const CREDENTIALS = ["authorization", "cookie", "proxy-authorization"];
 
 export const BODY_LIMIT_BYTES = 262_144;
 
 export type Sent = {
-	method?: string;
-	headers?: Record<string, string>;
-	body?: string;
+	headers?: { accept: string };
 	deadline?: AbortSignal;
 	staysOnOrigin?: boolean;
 };
@@ -28,22 +24,21 @@ export type Answer = {
 export type Verified = { address: string; family: number };
 
 /** Carries one request to an address ask() already verified, so nothing resolves the name again */
-export type Send = (
+export type WalletFetch = (
 	url: string,
 	sent: Sent,
 	signal: AbortSignal,
 	at: readonly Verified[],
 ) => Promise<Response>;
 
-export async function ask(send: Send, url: string, sent: Sent = {}): Promise<Answer> {
+export async function ask(walletFetch: WalletFetch, url: string, sent: Sent = {}): Promise<Answer> {
 	const capped = AbortSignal.timeout(HTTP_TIMEOUT_MS);
 	const signal = sent.deadline ? AbortSignal.any([sent.deadline, capped]) : capped;
 
 	let target = url;
-	let carried = sent;
 	for (let hop = 0; hop <= HOPS_FOLLOWED; hop += 1) {
 		const at = await addressesToReach(target);
-		const response = await send(target, carried, signal, at);
+		const response = await walletFetch(target, sent, signal, at);
 		if (!REDIRECTS.includes(response.status)) {
 			return await answerOf(response);
 		}
@@ -58,18 +53,10 @@ export async function ask(send: Send, url: string, sent: Sent = {}): Promise<Ans
 		if (sent.staysOnOrigin && !sameOrigin(target, next)) {
 			throw new Error(`${target} redirected off its own origin, to ${next}`);
 		}
-		carried = KEEPS_THE_METHOD.includes(response.status) ? carried : withoutBody(carried);
-		carried = sameOrigin(target, next) ? carried : withoutCredentials(carried);
 		target = next;
 	}
 
 	throw new Error(`${url} redirected more than ${HOPS_FOLLOWED} times`);
-}
-
-export async function resolvesNothingPrivate(url: string): Promise<boolean> {
-	const found = await resolved(url);
-
-	return found.length > 0 && found.every((one) => publicAddress(one.address));
 }
 
 export async function addressesToReach(url: string): Promise<Verified[]> {
@@ -143,24 +130,6 @@ async function answerOf(response: Response): Promise<Answer> {
 	await reader.cancel();
 
 	return { status, ok, body: text(read), truncated: true, headers };
-}
-
-function withoutBody(sent: Sent): Sent {
-	const headers = Object.fromEntries(
-		Object.entries(sent.headers ?? {}).filter(([name]) => name.toLowerCase() !== "content-type"),
-	);
-
-	return { ...sent, method: "GET", headers, body: undefined };
-}
-
-function withoutCredentials(sent: Sent): Sent {
-	const headers = Object.fromEntries(
-		Object.entries(sent.headers ?? {}).filter(
-			([name]) => !CREDENTIALS.includes(name.toLowerCase()),
-		),
-	);
-
-	return { ...sent, headers };
 }
 
 function text(chunks: Uint8Array[]): string {

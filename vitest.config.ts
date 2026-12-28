@@ -14,7 +14,6 @@ export default defineConfig({
 	test: {
 		include: [
 			"core/**/*.test.ts",
-			"src/**/*.test.ts",
 			"tools/**/*.test.ts",
 			"examples/*/*.test.ts",
 		],

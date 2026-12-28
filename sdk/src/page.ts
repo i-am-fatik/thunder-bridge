@@ -55,8 +55,8 @@ export async function watchInvoice(
   invoice: ShownInvoice,
   options: WatchOptions = {},
 ): Promise<Watched> {
-  const { paymentHash, expiresAt } = decodeInvoice(invoice.bolt11);
-  if (paymentHash === null || expiresAt === null) {
+  const { paymentHash, expiresAtSecs } = decodeInvoice(invoice.bolt11);
+  if (paymentHash === null || expiresAtSecs === null) {
     throw new Error("this invoice cannot be decoded, so nothing could prove it paid");
   }
 
@@ -97,7 +97,7 @@ export async function watchInvoice(
     }
 
     const answeredUnpaid = heard?.said === "unpaid" || shopSaysPaid === false;
-    if (answeredUnpaid && askedAt >= expiresAt * 1000) {
+    if (answeredUnpaid && askedAt >= expiresAtSecs * 1000) {
       return { state: "expired" };
     }
     const nextAt = askedAt + PACE_MS;

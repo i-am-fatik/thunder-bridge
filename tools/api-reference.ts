@@ -212,11 +212,11 @@ function celled(text: string): string {
 	return text.replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
 }
 
-export function anchorOf(door: string, item: Item): string {
+function anchorOf(door: string, item: Item): string {
 	return `${door.replace(/[^a-z]+/g, "-")}-${item.kind}-${item.name.toLowerCase()}`;
 }
 
-export function memberAnchorOf(door: string, item: Item, member: Item): string {
+function memberAnchorOf(door: string, item: Item, member: Item): string {
 	return `${anchorOf(door, item)}-${member.name.toLowerCase()}`;
 }
 

@@ -153,13 +153,3 @@ function withDottedTailAsGroups(address: string): string {
 
 	return `${dotted[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
 }
-
-const AGENT_ADDRESS = /^agent:([0-9a-f]{64})$/;
-
-/**
- * The caller an address names, or null when it names a host instead. A watch
- * says which way it answers by the address it carries, so nothing else has to
- */
-export function agentAddressed(verifyUrl: string): string | null {
-	return AGENT_ADDRESS.exec(verifyUrl)?.[1] ?? null;
-}

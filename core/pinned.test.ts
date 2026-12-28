@@ -8,7 +8,6 @@ import { pinnedToTheAddressWeVerified } from "./pinned.ts";
 type Answering = { statusCode: number; headers: Record<string, string | string[]>; body: string[] };
 
 const asked: RequestOptions[] = [];
-const written: string[] = [];
 let answering: Answering = { statusCode: 200, headers: {}, body: ["{}"] };
 let destroyed: Error | null = null;
 
@@ -16,7 +15,6 @@ vi.mock("node:https", () => ({
 	request: (options: RequestOptions, whenAnswered: (answer: Readable) => void) => {
 		asked.push(options);
 		const call = Object.assign(new Readable({ read() {} }), {
-			write: (chunk: string) => void written.push(chunk),
 			end: () => {
 				const answer = Object.assign(Readable.from(answering.body.map((one) => Buffer.from(one))), {
 					statusCode: answering.statusCode,
@@ -35,7 +33,6 @@ const VERIFIED = [{ address: "93.184.216.34", family: 4 }];
 
 function freshly(): void {
 	asked.length = 0;
-	written.length = 0;
 	destroyed = null;
 	answering = { statusCode: 200, headers: {}, body: ["{}"] };
 }
@@ -103,18 +100,16 @@ test("a port of its own is kept, and so is the Host that names it", async () => 
 	expect((optionsOf().headers as Record<string, string>)["host"]).toBe("wallet.example:8443");
 });
 
-test("the method, the headers and the body all travel", async () => {
+test("the headers travel with the question", async () => {
 	freshly();
 	await pinnedToTheAddressWeVerified(
-		"https://example.com/hook",
-		{ method: "POST", headers: { "content-type": "application/json" }, body: '{"nonce":"a"}' },
+		"https://example.com/pay",
+		{ headers: { accept: "application/json" } },
 		AbortSignal.timeout(5000),
 		VERIFIED,
 	);
 
-	expect(optionsOf().method).toBe("POST");
-	expect((optionsOf().headers as Record<string, string>)["content-type"]).toBe("application/json");
-	expect(written).toEqual(['{"nonce":"a"}']);
+	expect((optionsOf().headers as Record<string, string>)["accept"]).toBe("application/json");
 });
 
 test("what came back is a Response the rest of the code already knows how to read", async () => {

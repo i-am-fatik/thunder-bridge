@@ -1,13 +1,7 @@
+import { BECH32_CHARSET, bech32Polymod, decodeInvoice, expandedHrp } from "./bolt11.ts";
+import { ask, BODY_LIMIT_BYTES, type Sent, type WalletFetch } from "./outbound.ts";
 import {
-	BECH32_CHARSET,
-	bech32Polymod,
-	decodeInvoice,
-	expandedHrp,
-	preimageMatchesHash,
-} from "./bolt11.ts";
-import { ask, BODY_LIMIT_BYTES, type Send, type Sent } from "./outbound.ts";
-import {
-	NoWalletAvailable,
+	NoWalletAvailableError,
 	PlainFetchNeededError,
 	SellerWalletError,
 	type WalletFailure,
@@ -20,7 +14,7 @@ const NAMES_AN_ADDRESS = ["text/identifier", "text/email"];
 const CHECKSUM_SLOTS = [0, 1, 2, 3, 4, 5];
 const LNURL_HRP = "lnurl";
 
-export const RESOLVE_TIMEOUT_MS = 30_000;
+const RESOLVE_TIMEOUT_MS = 30_000;
 
 /** An invoice a lightning address issued, with everything needed to watch and to prove it */
 export type Resolved = {
@@ -28,7 +22,7 @@ export type Resolved = {
 	bolt11: string;
 	verifyUrl: string;
 	paymentHash: string;
-	expiresAt: number;
+	expiresAtSecs: number;
 };
 
 /** An invoice with everything needed to check it before a payer sees it */
@@ -49,17 +43,8 @@ type Issued = {
 	paymentHash: string;
 	descriptionHash: string | null;
 	amountMsat: number | null;
-	expiresAt: number;
+	expiresAtSecs: number;
 };
-
-export type Quote = {
-	address: string;
-	minMsat: number;
-	maxMsat: number;
-	metadata: string;
-};
-
-export type Served<T> = { won: T; refusals: WalletFailure[] };
 
 export type PayRequest = {
 	tag: string;
@@ -71,62 +56,16 @@ export type PayRequest = {
 	nostrPubkey?: string;
 };
 
-type Probed = { address: string; pay: PayRequest };
-
 export type CallbackInvoice = { pr: string; verify?: string | null };
-
-type Verification = { settled: boolean; preimage?: string | null };
-
-export type Settlement = {
-	preimage: string | null;
-	pace: number | null;
-	ceiling: number | null;
-};
 
 const NAMES_ONE_ACCOUNT = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
 const NOSTR_KEY = /^[0-9a-f]{64}$/;
-const MIN_PACE_SECS = 1;
-const MAX_PACE_SECS = 3600;
-const MIN_PER_SECOND = 0.01;
-const MAX_PER_SECOND = 100;
 
 export async function resolve(
-	send: Send,
+	walletFetch: WalletFetch,
 	addresses: string[],
 	amountMsat: number,
 ): Promise<Resolved> {
-	const served = await firstThatServes(addresses, (address, deadline) =>
-		resolveAddress(send, address, amountMsat, deadline),
-	);
-
-	return served.won;
-}
-
-export async function quote(
-	send: Send,
-	addresses: string[],
-	amountMsat: number,
-): Promise<Served<Quote>> {
-	const served = await firstThatServes(addresses, (address, deadline) =>
-		probe(send, address, amountMsat, deadline),
-	);
-	const { address, pay } = served.won;
-
-	return {
-		won: {
-			address,
-			minMsat: pay.minSendable,
-			maxMsat: pay.maxSendable,
-			metadata: pay.metadata,
-		},
-		refusals: served.refusals,
-	};
-}
-
-async function firstThatServes<T>(
-	addresses: string[],
-	attempt: (address: string, deadline: AbortSignal) => Promise<T>,
-): Promise<Served<T>> {
 	const deadline = AbortSignal.timeout(RESOLVE_TIMEOUT_MS);
 	const refusals: WalletFailure[] = [];
 
@@ -135,7 +74,7 @@ async function firstThatServes<T>(
 			break;
 		}
 		try {
-			return { won: await attempt(address, deadline), refusals };
+			return await resolveAddress(walletFetch, address, amountMsat, deadline);
 		} catch (refusal: unknown) {
 			if (!(refusal instanceof SellerWalletError)) {
 				throw refusal;
@@ -144,27 +83,15 @@ async function firstThatServes<T>(
 			refusals.push({ address, reason: refusal.reason });
 		}
 	}
-	throw new NoWalletAvailable(refusals);
-}
-
-async function probe(
-	send: Send,
-	address: string,
-	amountMsat: number,
-	deadline: AbortSignal,
-): Promise<Probed> {
-	const pay = await payRequestOf(send, address, deadline);
-	refuseUnlessItTakes(address, pay, amountMsat);
-
-	return { address, pay };
+	throw new NoWalletAvailableError(refusals);
 }
 
 export async function payRequestOf(
-	send: Send,
+	walletFetch: WalletFetch,
 	address: string,
 	deadline: AbortSignal,
 ): Promise<PayRequest> {
-	return answered<PayRequest>(send, payRequestUrl(address), deadline);
+	return answered<PayRequest>(walletFetch, payRequestUrl(address), deadline);
 }
 
 /** Where an address serves its payRequest, refusing one that can never prove a payment */
@@ -203,7 +130,7 @@ export function walletKeyOf(pay: PayRequest): string | null {
 }
 
 async function resolveAddress(
-	send: Send,
+	walletFetch: WalletFetch,
 	address: string,
 	amountMsat: number,
 	deadline: AbortSignal,
@@ -213,23 +140,24 @@ async function resolveAddress(
 		bolt11,
 		verifyUrl,
 		paymentHash,
-		expiresAt,
-	} = await mintBound(send, address, amountMsat, null, deadline);
+		expiresAtSecs,
+	} = await mintBound(walletFetch, address, amountMsat, null, deadline);
 
-	return { address: from, bolt11, verifyUrl, paymentHash, expiresAt };
+	return { address: from, bolt11, verifyUrl, paymentHash, expiresAtSecs };
 }
 
 async function mintBound(
-	send: Send,
+	walletFetch: WalletFetch,
 	address: string,
 	amountMsat: number,
 	nostrReceiptRequest: string | null,
 	deadline: AbortSignal,
 ): Promise<Bound> {
-	const { pay } = await probe(send, address, amountMsat, deadline);
+	const pay = await payRequestOf(walletFetch, address, deadline);
+	refuseUnlessItTakes(address, pay, amountMsat);
 	const asked = walletKeyOf(pay) === null ? null : nostrReceiptRequest;
 	const invoice = await answered<CallbackInvoice>(
-		send,
+		walletFetch,
 		callbackFor(pay, amountMsat, asked),
 		deadline,
 	);
@@ -286,7 +214,7 @@ export function bindInvoice(
 		bolt11: invoice.pr,
 		verifyUrl: invoice.verify,
 		paymentHash: issued.paymentHash,
-		expiresAt: issued.expiresAt,
+		expiresAtSecs: issued.expiresAtSecs,
 		callback: pay.callback,
 		walletKey: walletKeyOf(pay),
 		nostrReceiptRequest,
@@ -298,17 +226,17 @@ export function bindInvoice(
  * so one that could never be proved, or is paid already, is refused here
  */
 export async function mintChecked(
-	send: Send,
+	walletFetch: WalletFetch,
 	address: string,
 	amountMsat: number,
 	nostrReceiptRequest: string | null,
 	deadline: AbortSignal,
 ): Promise<Bound> {
-	const bound = await mintBound(send, address, amountMsat, nostrReceiptRequest, deadline);
+	const bound = await mintBound(walletFetch, address, amountMsat, nostrReceiptRequest, deadline);
 	refuseForeignVerify(bound);
 	refuseUnlessOpen(
 		bound,
-		await askVerify(send, bound.verifyUrl, deadline).catch((cause: unknown) => {
+		await askVerify(walletFetch, bound.verifyUrl, deadline).catch((cause: unknown) => {
 			throw plainFetchNeededOr(cause);
 		}),
 	);
@@ -341,9 +269,13 @@ export function namesInvoice(answer: VerifyAnswer, bolt11: string): boolean {
 	return answer.invoice?.toLowerCase() === bolt11.toLowerCase();
 }
 
-async function answered<T>(send: Send, url: string, deadline: AbortSignal): Promise<T> {
+async function answered<T>(
+	walletFetch: WalletFetch,
+	url: string,
+	deadline: AbortSignal,
+): Promise<T> {
 	try {
-		return await fetchJson<T>(send, url, deadline);
+		return await answeredJson<T>(walletFetch, url, { deadline });
 	} catch (cause: unknown) {
 		throw plainFetchNeededOr(cause);
 	}
@@ -356,43 +288,23 @@ function plainFetchNeededOr(cause: unknown): Error {
 }
 
 function decodeIssued(address: string, bolt11: string): Issued {
-	const { paymentHash, descriptionHash, amountMsat, expiresAt } = decodeInvoice(bolt11);
-	if (paymentHash === null || expiresAt === null) {
+	const { paymentHash, descriptionHash, amountMsat, expiresAtSecs } = decodeInvoice(bolt11);
+	if (paymentHash === null || expiresAtSecs === null) {
 		throw new SellerWalletError("invoice-refused", `${address} issued an invoice we cannot decode`);
 	}
 
-	return { paymentHash, descriptionHash, amountMsat, expiresAt };
-}
-
-export async function checkSettled(
-	send: Send,
-	verifyUrl: string,
-	paymentHash: string,
-): Promise<Settlement> {
-	const answer = await answeredJson<Verification>(send, verifyUrl, { staysOnOrigin: true });
-	const asked = {
-		pace: paceAskedFor(answer.headers),
-		ceiling: ceilingAskedFor(answer.headers),
-	};
-	if (!answer.said.settled || !answer.said.preimage) {
-		return { preimage: null, ...asked };
-	}
-	if (!preimageMatchesHash(answer.said.preimage, paymentHash)) {
-		throw new Error(`verify returned a preimage that does not hash to ${paymentHash}`);
-	}
-
-	return { preimage: answer.said.preimage, ...asked };
+	return { paymentHash, descriptionHash, amountMsat, expiresAtSecs };
 }
 
 /** Ask a verify address and keep what it said apart from what it left unsaid */
 export async function askVerify(
-	send: Send,
+	walletFetch: WalletFetch,
 	verifyUrl: string,
 	deadline?: AbortSignal,
 ): Promise<VerifyAnswer> {
-	const { said } = await answeredJson<unknown>(send, verifyUrl, { staysOnOrigin: true, deadline });
-
-	return readVerify(said);
+	return readVerify(
+		await answeredJson<unknown>(walletFetch, verifyUrl, { staysOnOrigin: true, deadline }),
+	);
 }
 
 export function readVerify(said: unknown): VerifyAnswer {
@@ -403,40 +315,6 @@ export function readVerify(said: unknown): VerifyAnswer {
 		preimage: typeof preimage === "string" ? preimage : null,
 		invoice: typeof pr === "string" ? pr : null,
 	};
-}
-
-export async function speaksVerify(send: Send, url: string): Promise<boolean> {
-	try {
-		const answer = await answeredJson<Verification>(send, url, { staysOnOrigin: true });
-
-		return typeof answer.said.settled === "boolean";
-	} catch {
-		return false;
-	}
-}
-
-function paceAskedFor(headers: Headers): number | null {
-	const asked = /max-age\s*=\s*(\d+)/i.exec(headers.get("cache-control") ?? "");
-	if (!asked) {
-		return null;
-	}
-
-	return Math.min(Math.max(Number(asked[1]), MIN_PACE_SECS), MAX_PACE_SECS);
-}
-
-function ceilingAskedFor(headers: Headers): number | null {
-	const asked = /^\s*(\d+)\s*(?:;\s*w\s*=\s*(\d+))?/i.exec(headers.get("ratelimit-limit") ?? "");
-	if (!asked) {
-		return null;
-	}
-
-	const perWindow = Number(asked[1]);
-	const window = asked[2] === undefined ? 1 : Number(asked[2]);
-	if (perWindow === 0 || window === 0) {
-		return null;
-	}
-
-	return Math.min(Math.max(perWindow / window, MIN_PER_SECOND), MAX_PER_SECOND);
 }
 
 export function namesTheAddress(metadata: unknown, address: string): boolean {
@@ -554,16 +432,12 @@ function isNothingButAHost(domain: string): boolean {
 	}
 }
 
-async function fetchJson<T>(send: Send, url: string, deadline?: AbortSignal): Promise<T> {
-	return (await answeredJson<T>(send, url, { deadline })).said;
-}
-
 async function answeredJson<T>(
-	send: Send,
+	walletFetch: WalletFetch,
 	url: string,
 	sent: Pick<Sent, "deadline" | "staysOnOrigin">,
-): Promise<{ said: T; headers: Headers }> {
-	const answer = await ask(send, url, { headers: { accept: "application/json" }, ...sent });
+): Promise<T> {
+	const answer = await ask(walletFetch, url, { headers: { accept: "application/json" }, ...sent });
 	if (!answer.ok) {
 		throw new Error(`${url} answered ${answer.status}`);
 	}
@@ -571,5 +445,5 @@ async function answeredJson<T>(
 		throw new Error(`${url} answered with more than the ${BODY_LIMIT_BYTES} bytes we read`);
 	}
 
-	return { said: JSON.parse(answer.body) as T, headers: answer.headers };
+	return JSON.parse(answer.body) as T;
 }

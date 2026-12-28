@@ -99,8 +99,8 @@ export function readReceipt(event: NostrEvent, decode = decodeInvoice): Receipt 
   if (event.kind !== RECEIPT_KIND || bolt11 === null || request === null) {
     return null;
   }
-  const { paymentHash, amountMsat, expiresAt, descriptionHash } = decode(bolt11);
-  if (paymentHash === null || amountMsat === null || expiresAt === null) {
+  const { paymentHash, amountMsat, expiresAtSecs, descriptionHash } = decode(bolt11);
+  if (paymentHash === null || amountMsat === null || expiresAtSecs === null) {
     return null;
   }
 
@@ -108,7 +108,7 @@ export function readReceipt(event: NostrEvent, decode = decodeInvoice): Receipt 
     bolt11,
     paymentHash,
     amountMsat,
-    expiresAtSecs: expiresAt,
+    expiresAtSecs,
     request,
     commitsToRequest: descriptionHash === sha256Hex(request),
     preimage: tagOf(event, "preimage"),

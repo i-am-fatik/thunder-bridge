@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sha256Hex } from "../../core/sha256.js";
 import { msat } from "../src/amount";
 import { plainFetch } from "../src/plain";
-import { invoiceFrom } from "../src/rail";
+import { invoiceFrom } from "../src/mint";
 import { bolt11 } from "./encode";
 import { jsonResponse, stubFetch } from "./harness";
 

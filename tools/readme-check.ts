@@ -4,22 +4,13 @@ import { dirname, resolve } from "node:path";
 export type Drift = { check: string; detail: string };
 
 const TICKED = /`([A-Za-z_][A-Za-z0-9_.]*)`/g;
-const PROBLEM_TYPE = /urn:problem-type:thunder-bridge:([a-z-]+)/g;
-const TABLE_TYPE = /^\| `([a-z-]+)` \| \d/gm;
 const HEADING = /^#{1,4} (.+)$/gm;
 const LINK = /\[[^\]]*\]\(([^)]+)\)/g;
 const FENCE = /```[a-z]*\n[\s\S]*?```/g;
 const WALLET_ROW = /^\| ([A-Za-z][^|]*?) \| (`@[^|]+`) \|$/gm;
-const PROSE = ["sdk/README.md", "docs/errors.md", "docs/proving-a-payment.md"];
-const LINKED = [
-	"README.md",
-	"SECURITY.md",
-	"docs/design.md",
-	"docs/operations.md",
-	"docs/lud21-coverage.md",
-	...PROSE,
-];
-const FENCED = ["sdk/README.md", "docs/errors.md"];
+const PROSE = ["sdk/README.md", "docs/proving-a-payment.md"];
+const LINKED = ["README.md", "SECURITY.md", "docs/design.md", "docs/lud21-coverage.md", ...PROSE];
+const FENCED = ["sdk/README.md"];
 
 function everyMatch(text: string, pattern: RegExp, group = 1): string[] {
 	return [...text.matchAll(pattern)].map((hit) => hit[group] as string);
@@ -33,7 +24,7 @@ function anchorOf(heading: string): string {
 }
 
 function sourceOf(root: string): string {
-	const dirs = ["sdk/src", "core", "src"];
+	const dirs = ["sdk/src", "core"];
 	const files = dirs.flatMap((dir) =>
 		readdirSync(resolve(root, dir))
 			.filter((name) => name.endsWith(".ts"))
@@ -52,26 +43,6 @@ function sectionOf(readme: string, heading: string): string {
 	const closes = rest.indexOf("\n## ");
 
 	return closes === -1 ? rest : rest.slice(0, closes);
-}
-
-export function typesBothWays(errors: string, gateway: string): Drift[] {
-	const declared = new Set(everyMatch(gateway, PROBLEM_TYPE));
-	const documented = new Set(everyMatch(sectionOf(errors, "Problem types"), TABLE_TYPE));
-
-	return [
-		...[...declared]
-			.filter((type) => !documented.has(type))
-			.map((type) => ({
-				check: "a problem type the gateway sends and the error reference does not name",
-				detail: type,
-			})),
-		...[...documented]
-			.filter((type) => !declared.has(type))
-			.map((type) => ({
-				check: "a problem type the error reference names and the gateway does not send",
-				detail: type,
-			})),
-	];
 }
 
 export function identifiersResolve(readme: string, source: string): Drift[] {
@@ -167,7 +138,6 @@ export function driftIn(root: string): Drift[] {
 	const source = sourceOf(root);
 
 	return [
-		...typesBothWays(read("docs/errors.md"), read("src/problem.ts")),
 		...walletsWereMeasured(read("sdk/README.md"), read("docs/lud21-measured.json")),
 		...PROSE.flatMap((path) => named(path, identifiersResolve(read(path), source))),
 		...LINKED.flatMap((path) =>

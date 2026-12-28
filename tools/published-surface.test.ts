@@ -1,14 +1,16 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { builtinModules } from "node:module";
+import { builtinModules, createRequire } from "node:module";
 import { expect, test } from "vitest";
 
 import { surfaceOf } from "./api-reference.ts";
 import { DOORS } from "./doors.ts";
 
+const require = createRequire(import.meta.url);
+
 const BACKTICKED = /`([A-Za-z_$][\w$]*)`/g;
-const PROSE = ["sdk/README.md", "docs/api.md", "docs/errors.md", "docs/proving-a-payment.md"];
+const PROSE = ["sdk/README.md", "docs/api.md", "docs/proving-a-payment.md"];
 const CARED_ABOUT =
-	/Error$|Fault$|Code$|^Msat$|^Amount$|^prove|^carries|^sats$|^msat$|^fiat$|^requestPayment$|^settled$|^paid$|Payment$|^PaymentRequest/;
+	/Error$|Fault$|Code$|^Msat$|^Amount$|^sats$|^msat$|^fiat$|Payment$|Printed$|Id$|^watch/;
 
 const doors = surfaceOf(".");
 const exported = new Set<string>();
@@ -59,35 +61,23 @@ test("the error classes a caller catches are exported, and so is every fault uni
 	for (const name of [
 		"AmountError",
 		"AmountFault",
-		"GatewayCheatError",
-		"GatewayCheatCode",
-		"IdempotencyConflictError",
+		"PlainFetchNeededError",
 		"NoWalletAvailableError",
-		"ProblemError",
-		"UnverifiedRecipientError",
-		"WrapRefusedError",
-		"WrapRefusalCode",
+		"SellerWalletError",
 	]) {
 		expect(exported, `${name} is part of the failure contract`).toContain(name);
 	}
 });
 
 test("a type an exported function returns can be named by a consumer", () => {
-	for (const name of [
-		"Msat",
-		"Amount",
-		"Payment",
-		"MintedPayment",
-		"WatchedPayment",
-		"PaymentRequest",
-	]) {
+	for (const name of ["Msat", "Amount", "Resolved", "InvoiceAnswer", "Watched", "ShopAnswer"]) {
 		expect(exported, `${name} appears in a published signature`).toContain(name);
 	}
 });
 
 test("an error class is importable at runtime, not merely declared", async () => {
 	const main = await importableFrom("thunder-bridge");
-	for (const name of ["AmountError", "ProblemError", "GatewayCheatError"]) {
+	for (const name of ["AmountError", "PlainFetchNeededError", "NoWalletAvailableError"]) {
 		expect(main).toContain(name);
 	}
 });
@@ -97,8 +87,8 @@ test("AmountError is recognisable across entry points, where instanceof is not",
 		AmountError: { is: (failure: unknown) => boolean };
 		sats: (whole: number) => number;
 	};
-	const { minorUnitsOf } = (await import("../sdk/dist/price.js")) as {
-		minorUnitsOf: (currency: string) => number;
+	const { decimalsOf } = (await import("../sdk/dist/price.js")) as {
+		decimalsOf: (currency: string) => number;
 	};
 
 	const near = (() => {
@@ -110,7 +100,7 @@ test("AmountError is recognisable across entry points, where instanceof is not",
 	})();
 	const far = (() => {
 		try {
-			minorUnitsOf("XYZ");
+			decimalsOf("XYZ");
 		} catch (refused: unknown) {
 			return refused;
 		}
@@ -124,26 +114,9 @@ test("AmountError is recognisable across entry points, where instanceof is not",
 	expect((far as { code: string }).code).toBe("unknown-currency");
 });
 
-test("every problem type the error reference tabulates is a static on ProblemError, so none is retyped", async () => {
-	const { ProblemError } = await import("../sdk/dist/index.js");
-	const statics = ProblemError as unknown as Record<string, unknown>;
-	const errors = readFileSync("docs/errors.md", "utf8");
-	const tabulated = [...errors.matchAll(/^\| `([a-z-]+)` \| \d/gm)].map((row) => row[1] as string);
-	const carried = Object.getOwnPropertyNames(statics)
-		.map((name) => statics[name])
-		.filter((value): value is string => typeof value === "string");
-
-	expect(tabulated).not.toHaveLength(0);
-	for (const type of tabulated) {
-		expect(carried, `${type} has no constant, so a caller would copy the urn`).toContain(
-			`urn:problem-type:thunder-bridge:${type}`,
-		);
-	}
-});
-
 test("every type in a public member's signature can be named by a consumer", () => {
-	const client = [...doors.values()].flat().find((item) => item.name === "ThunderBridge");
-	expect(client).toBeDefined();
+	const shop = [...doors.values()].flat().find((item) => item.name === "Shop");
+	expect(shop).toBeDefined();
 
 	const BUILT_IN = new Set([
 		"Promise",
@@ -172,7 +145,7 @@ test("every type in a public member's signature can be named by a consumer", () 
 	]);
 
 	const owed = new Set<string>();
-	for (const member of client?.members ?? []) {
+	for (const member of shop?.members ?? []) {
 		for (const found of member.signature.matchAll(/\b([A-Z][A-Za-z0-9]*)\b/g)) {
 			const name = found[1] as string;
 			if (BUILT_IN.has(name) || exported.has(name)) {
@@ -185,12 +158,12 @@ test("every type in a public member's signature can be named by a consumer", () 
 	expect([...owed]).toEqual([]);
 });
 
-test("every node built-in the built client reaches for keeps its node: prefix and tells a bundler to leave it", () => {
+test("every node built-in the built package reaches for keeps its node: prefix and tells a bundler to leave it", () => {
 	const DYNAMIC_IMPORT = /import\(\s*((?:\/\*[^*]*\*\/\s*)*)"([^"]+)"\s*\)/g;
 	const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
 	const reached: string[] = [];
 
-	for (const file of readdirSync("sdk/dist").filter((name) => /\.(c?js)$/.test(name))) {
+	for (const file of readdirSync("sdk/dist").filter((name) => name.endsWith(".js"))) {
 		for (const [, hints, specifier] of readFileSync(`sdk/dist/${file}`, "utf8").matchAll(
 			DYNAMIC_IMPORT,
 		)) {
@@ -206,4 +179,36 @@ test("every node built-in the built client reaches for keeps its node: prefix an
 	}
 
 	expect(reached).toContain("node:net");
+});
+
+const ONLY_A_GATEWAY_HAS = [
+	/[\w.-]*thunder-bridge\.agora\.gripe/,
+	/\/(?:incoming-payments|watched-payments|quotes|ws-tickets|webhook-key)\b/,
+	/\/ws\/(?:incoming-payments|triggers|tickets)\b/,
+	/\b(?:CLUSTER_KEY|GATEWAY_TOKEN|MINTING|CLIENT_KEYS|VERIFY_CHALLENGE)\b/,
+	/urn:problem-type/,
+];
+
+test("nothing that ships names a gateway's address, route or variable", () => {
+	const shipped = ["sdk/package.json", "sdk/README.md"].concat(
+		readdirSync("sdk/dist").map((name) => `sdk/dist/${name}`),
+	);
+	const named = shipped.flatMap((file) =>
+		ONLY_A_GATEWAY_HAS.flatMap((mark) => readFileSync(file, "utf8").match(mark)?.[0] ?? []).map(
+			(found) => `${file}: ${found}`,
+		),
+	);
+
+	expect(named).toEqual([]);
+});
+
+test("a door that is gone cannot be imported", () => {
+	const { exports } = JSON.parse(readFileSync("sdk/package.json", "utf8"));
+
+	expect(Object.keys(exports).map((at) => at.replace(".", "thunder-bridge"))).toEqual(
+		DOORS.map((door) => door.specifier),
+	);
+	for (const gone of ["thunder-bridge/bank", "thunder-bridge/nwc"]) {
+		expect(() => require.resolve(gone)).toThrow(/not defined by "exports"/);
+	}
 });

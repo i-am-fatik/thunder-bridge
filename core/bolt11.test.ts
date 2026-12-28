@@ -21,7 +21,7 @@ test("the spec vector decodes to its documented hash, amount and expiry", () => 
 		"0001020304050607080900010203040506070809000102030405060708090102",
 	);
 	expect(invoice.amountMsat).toBe(2_500_000_000);
-	expect(invoice.expiresAt).toBe(1_496_314_658 + 3600);
+	expect(invoice.expiresAtSecs).toBe(1_496_314_658 + 3600);
 });
 
 test("a real coinos invoice matches the hash the rust decoder produced", () => {
@@ -55,8 +55,8 @@ test("a real alby invoice matches the hash the rust decoder produced", () => {
 
 test("coinos hands out a thirty day expiry", () => {
 	const invoice = decodeInvoice(COINOS_21_SAT);
-	expect(invoice.issuedAt).toBe(1_785_586_932);
-	expect(invoice.expiresAt).toBe(1_785_586_932 + 2_592_000);
+	expect(invoice.issuedAtSecs).toBe(1_785_586_932);
+	expect(invoice.expiresAtSecs).toBe(1_785_586_932 + 2_592_000);
 });
 
 test("garbage decodes to an invoice that says nothing", () => {
@@ -65,14 +65,14 @@ test("garbage decodes to an invoice that says nothing", () => {
 			paymentHash: null,
 			descriptionHash: null,
 			amountMsat: null,
-			issuedAt: null,
-			expiresAt: null,
+			issuedAtSecs: null,
+			expiresAtSecs: null,
 		});
 	}
 });
 
 test("a string too short to hold a signature carries no expiry to mistake for a real one", () => {
-	expect(decodeInvoice("lnbc210n1qqqqqq").expiresAt).toBeNull();
+	expect(decodeInvoice("lnbc210n1qqqqqq").expiresAtSecs).toBeNull();
 });
 
 test("a preimage proves only the hash it hashes to", () => {
@@ -88,8 +88,8 @@ const NOTHING = {
 	paymentHash: null,
 	descriptionHash: null,
 	amountMsat: null,
-	issuedAt: null,
-	expiresAt: null,
+	issuedAtSecs: null,
+	expiresAtSecs: null,
 };
 
 test("one character changed anywhere fails the checksum, so the invoice says nothing", () => {

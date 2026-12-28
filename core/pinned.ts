@@ -1,14 +1,14 @@
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:https";
 
-import type { Send, Verified } from "./outbound.ts";
+import type { Verified, WalletFetch } from "./outbound.ts";
 import { PlainFetchNeededError } from "./refusal.ts";
 
 const HTTPS_PORT = 443;
 const CARRIES_NO_BODY = [204, 205, 304];
 const CANNOT_PIN = "ERR_OPTION_NOT_IMPLEMENTED";
 
-export const pinnedToTheAddressWeVerified: Send = async (url, sent, signal, at) => {
+export const pinnedToTheAddressWeVerified: WalletFetch = async (url, sent, signal, at) => {
 	const asked = new URL(url);
 	const first = at[0];
 	if (first === undefined) {
@@ -43,9 +43,6 @@ export const pinnedToTheAddressWeVerified: Send = async (url, sent, signal, at) 
 		call.on("close", () => signal.removeEventListener("abort", give));
 		call.on("error", fail);
 
-		if (sent.body !== undefined) {
-			call.write(sent.body);
-		}
 		call.end();
 	});
 };
@@ -66,7 +63,7 @@ function pinning(
 
 function reaching(
 	asked: URL,
-	sent: Parameters<Send>[1],
+	sent: Parameters<WalletFetch>[1],
 	at: readonly Verified[],
 	first: Verified,
 ): RequestOptions {
@@ -75,7 +72,6 @@ function reaching(
 		servername: asked.hostname,
 		port: asked.port === "" ? HTTPS_PORT : Number(asked.port),
 		path: `${asked.pathname}${asked.search}`,
-		method: sent.method ?? "GET",
 		headers: { ...sent.headers, host: asked.host },
 		agent: false,
 		lookup: (_name, options, done) => {

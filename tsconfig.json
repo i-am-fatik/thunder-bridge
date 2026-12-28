@@ -21,8 +21,7 @@
 	},
 	"include": [
 		"core",
-		"docs/demo",
-		"src",
-		"tools"
+		"tools",
+		"examples/*/main.ts"
 	]
 }

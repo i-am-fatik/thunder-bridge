@@ -7,6 +7,4 @@ export {
   lnurlEndpointToSvg,
   qrToDataUrl,
   qrToSvg,
-  spdToDataUrl,
-  spdToSvg,
 } from "../qr.js";

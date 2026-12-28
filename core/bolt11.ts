@@ -1,5 +1,6 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+
 import { bytesToHex, hexToBytes, isHex } from "./bytes.ts";
-import { sha256 } from "./sha256.ts";
 
 export const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const BECH32_GENERATOR = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -29,8 +30,8 @@ export interface Invoice {
 	paymentHash: string | null;
 	descriptionHash: string | null;
 	amountMsat: number | null;
-	issuedAt: number | null;
-	expiresAt: number | null;
+	issuedAtSecs: number | null;
+	expiresAtSecs: number | null;
 }
 
 /**
@@ -44,22 +45,24 @@ export function decodeInvoice(bolt11: string): Invoice {
 			paymentHash: null,
 			descriptionHash: null,
 			amountMsat: null,
-			issuedAt: null,
-			expiresAt: null,
+			issuedAtSecs: null,
+			expiresAtSecs: null,
 		};
 	}
 
 	const tagged = taggedFields(parts.words);
-	const issuedAt = issuedAtOf(parts.words);
+	const issuedAtSecs = issuedAtOf(parts.words);
 	const expiry = tagged.get(EXPIRY_TAG);
 
 	return {
 		paymentHash: hexTag(tagged, PAYMENT_HASH_TAG, PAYMENT_HASH_WORDS),
 		descriptionHash: hexTag(tagged, DESCRIPTION_HASH_TAG, DESCRIPTION_HASH_WORDS),
 		amountMsat: amountFromHrp(parts.hrp),
-		issuedAt,
-		expiresAt:
-			issuedAt === null ? null : issuedAt + (expiry ? readNumber(expiry) : DEFAULT_EXPIRY_SECS),
+		issuedAtSecs,
+		expiresAtSecs:
+			issuedAtSecs === null
+				? null
+				: issuedAtSecs + (expiry ? readNumber(expiry) : DEFAULT_EXPIRY_SECS),
 	};
 }
 

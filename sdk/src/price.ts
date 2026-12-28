@@ -1,4 +1,4 @@
-import { minorScaleOf } from "./currency.js";
+import { minorUnitsPerMajor } from "./currency.js";
 
 const MSAT_PER_BTC = 100_000_000_000;
 const BASIS_POINTS = 10_000;
@@ -171,9 +171,9 @@ export function medianOf(
  * millisatoshi is worth nothing and belongs to the recipient rather than to a
  * rounding rule.
  *
- * `spreadBps` is yours to set, in basis points, and defaults to none. A Lightning
- * invoice lives an hour and a bank transfer takes days, so a shop pricing in fiat is
- * carrying that volatility whether or not it charges for it
+ * `spreadBps` is yours to set, in basis points, and defaults to none. The rate moves
+ * while an order waits to be paid, so a shop pricing in fiat is carrying that
+ * volatility whether or not it charges for it
  */
 export function msatFor(
   amountMinor: number,
@@ -217,7 +217,7 @@ function asMinor(quoted: string | number | undefined, venue: string, currency: s
     throw new Error(`${venue} quoted ${String(quoted)} for ${currency.toUpperCase()}`);
   }
 
-  return Math.round(major * minorScaleOf(currency));
+  return Math.round(major * minorUnitsPerMajor(currency));
 }
 
 function spreadBpsOf(sorted: number[]): number {

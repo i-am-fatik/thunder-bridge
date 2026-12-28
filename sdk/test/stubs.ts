@@ -1,6 +1,7 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes } from "../../core/bytes.js";
-import type { Send } from "../../core/outbound.js";
-import { sha256, sha256Hex } from "../../core/sha256.js";
+import type { WalletFetch } from "../../core/outbound.js";
+import { sha256Hex } from "../../core/sha256.js";
 import { type NostrEvent, publicKeyFor, signEvent } from "../src/nostr";
 import { bolt11 } from "./encode";
 
@@ -33,7 +34,7 @@ export class StubWallet {
   readonly nostrReceiptRequests: (string | null)[] = [];
   committing: (nostrReceiptRequest: string | null) => string = (request) => request ?? METADATA;
 
-  readonly walletFetch: Send = async (url) => this.answer(url);
+  readonly walletFetch: WalletFetch = async (url) => this.answer(url);
 
   issue(amountMsat: number, committed = METADATA, expirySecs = EXPIRES_IN_SECS): Issued {
     const number = this.issued.length + 1;

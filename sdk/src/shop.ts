@@ -1,3 +1,4 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import { decodeInvoice, preimageMatchesHash } from "../../core/bolt11.js";
 import { bytesToHex, hexToBytes, isHex } from "../../core/bytes.js";
 import {
@@ -9,12 +10,12 @@ import {
   type VerifyAnswer,
   walletKeyOf,
 } from "../../core/lnurl.js";
-import type { Send } from "../../core/outbound.js";
+import type { WalletFetch } from "../../core/outbound.js";
 import { pinnedToTheAddressWeVerified } from "../../core/pinned.js";
 import { PlainFetchNeededError, SellerWalletError } from "../../core/refusal.js";
-import { sha256, sha256Hex } from "../../core/sha256.js";
+import { sha256Hex } from "../../core/sha256.js";
 import { sameOrigin } from "../../core/url.js";
-import { type Amount, amountNow } from "./amount.js";
+import { type Amount, type AmountRange, amountNow } from "./amount.js";
 import type { ShownInvoice } from "./page.js";
 import {
   isSignedBy,
@@ -27,7 +28,6 @@ import {
   receiptsAt,
   refuseUnlessReadable,
 } from "./receipt.js";
-import type { Range } from "./trigger.js";
 
 const HOUR_MS = 3_600_000;
 const ASKED_UNTIL_MS = HOUR_MS;
@@ -180,7 +180,7 @@ export interface ShopConfig {
   reportProblem: (problem: ShopProblem) => Promise<void>;
 
   /** What a printed code may be paid with, null for an `id` you never printed */
-  rangeForPrintedCode?: (id: string) => Range | null | Promise<Range | null>;
+  rangeForPrintedCode?: (id: string) => AmountRange | null | Promise<AmountRange | null>;
 
   /**
    * Ask the wallet to publish a Nostr receipt for every payment and read them on the
@@ -200,7 +200,7 @@ export interface ShopConfig {
   maxOpenPrinted?: number;
 
   /** `plainFetch` on a runtime that cannot pin a connection, for every question to the wallet */
-  walletFetch?: Send;
+  walletFetch?: WalletFetch;
 }
 
 /**
@@ -229,7 +229,7 @@ type Said = "paid" | "unpaid" | "unclear";
  * once a minute
  */
 export class Shop {
-  private readonly walletFetch: Send;
+  private readonly walletFetch: WalletFetch;
   private wallet: { pay: PayRequest; until: number } | null = null;
 
   constructor(private readonly config: ShopConfig) {
@@ -394,13 +394,13 @@ export class Shop {
           : nostrReceiptRequestFor(nostrReceipts, order.amountMsat, randomId()),
         AbortSignal.timeout(MINT_WITHIN_MS),
       );
-      const { bolt11, verifyUrl, paymentHash, expiresAt, nostrReceiptRequest } = minted;
+      const { bolt11, verifyUrl, paymentHash, expiresAtSecs, nostrReceiptRequest } = minted;
       const kept = await store.addInvoice(
         {
           bolt11,
           verifyUrl,
           paymentHash,
-          expiresAtSecs: expiresAt,
+          expiresAtSecs,
           nostrReceiptRequest,
           amountMsat: order.amountMsat,
           orderId: order.id,
@@ -651,8 +651,8 @@ export class Shop {
     if (printedCodeId === null || bolt11 === null || verifyUrl === null) {
       return null;
     }
-    const { paymentHash, amountMsat, expiresAt, descriptionHash } = decodeInvoice(bolt11);
-    if (paymentHash === null || amountMsat === null || expiresAt === null) {
+    const { paymentHash, amountMsat, expiresAtSecs, descriptionHash } = decodeInvoice(bolt11);
+    if (paymentHash === null || amountMsat === null || expiresAtSecs === null) {
       return null;
     }
     if (!(await this.takes(printedCodeId, amountMsat))) {
@@ -682,7 +682,7 @@ export class Shop {
       verifyUrl,
       paymentHash,
       amountMsat,
-      expiresAtSecs: expiresAt,
+      expiresAtSecs,
       orderId: null,
       printedCodeId,
       nostrReceiptRequest,

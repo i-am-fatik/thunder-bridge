@@ -157,12 +157,12 @@ export async function resumePrintedPayment(
     void handOver(printed, left, options);
     return { state: "paid", preimage: left.preimage };
   }
-  const { paymentHash, expiresAt } = decodeInvoice(left.bolt11);
-  if (paymentHash === null || expiresAt === null) {
+  const { paymentHash, expiresAtSecs } = decodeInvoice(left.bolt11);
+  if (paymentHash === null || expiresAtSecs === null) {
     memory.forget(left);
     return null;
   }
-  if (Date.now() < expiresAt * 1000 + LONG_OVER_MS) {
+  if (Date.now() < expiresAtSecs * 1000 + LONG_OVER_MS) {
     return follow(printed, left, options);
   }
 

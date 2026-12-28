@@ -51,30 +51,12 @@ export function lnurlEndpointToDataUrl(endpoint: string, options?: QrOptions): s
   return asDataUrl(lnurlEndpointToSvg(endpoint, options));
 }
 
-/**
- * Render the `spd` from `bankTransfer` as the QR a Czech banking app scans. The
- * payload is a Short Payment Descriptor, so it carries the account, the amount
- * and the reference the payer must leave on the transfer
- */
-export function spdToSvg(spd: string, options?: QrOptions): string {
-  return svgOf(spd, options);
-}
-
-/** SVG data URL of the bank transfer's QR, for an `<img>` `src` */
-export function spdToDataUrl(spd: string, options?: QrOptions): string {
-  return asDataUrl(spdToSvg(spd, options));
-}
-
-/**
- * Render any rail's `Leg.qr` as an SVG QR code. Each rail states its own payload,
- * a BOLT11 invoice under the `LIGHTNING` scheme or a Short Payment Descriptor as
- * it stands, so this draws a leg without being told which rail made it
- */
+/** Render any text as an SVG QR code, exactly as it was given */
 export function qrToSvg(payload: string, options?: QrOptions): string {
   return svgOf(payload, options);
 }
 
-/** SVG data URL of a leg's QR, for an `<img>` `src` */
+/** SVG data URL of any text's QR, for an `<img>` `src` */
 export function qrToDataUrl(payload: string, options?: QrOptions): string {
   return asDataUrl(qrToSvg(payload, options));
 }

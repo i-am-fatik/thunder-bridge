@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
-import { NoWalletAvailable, statusForWallets } from "../src/problem.ts";
-import { cannotReleaseAPreimage, namesTheAddress, quote, resolve, toLnurl } from "./lnurl.ts";
-import type { Send } from "./outbound.ts";
+import { cannotReleaseAPreimage, namesTheAddress, resolve, toLnurl } from "./lnurl.ts";
+import type { WalletFetch } from "./outbound.ts";
+import { NoWalletAvailableError } from "./refusal.ts";
 
 vi.mock("node:dns/promises", () => ({ Resolver: everyHostResolvesPublic }));
 
@@ -21,14 +21,14 @@ test("a server that answers verify without a preimage is known", () => {
 });
 
 async function refusedBy(
-	send: Send,
+	walletFetch: WalletFetch,
 	addresses: string[],
 	amountMsat = 21_000,
-): Promise<NoWalletAvailable> {
+): Promise<NoWalletAvailableError> {
 	try {
-		await resolve(send, addresses, amountMsat);
+		await resolve(walletFetch, addresses, amountMsat);
 	} catch (no: unknown) {
-		if (no instanceof NoWalletAvailable) {
+		if (no instanceof NoWalletAvailableError) {
 			return no;
 		}
 		throw no;
@@ -43,21 +43,12 @@ test("one of those is refused at resolve rather than left to expire", async () =
 	]);
 });
 
-test("each wallet carries why it was skipped, and the worst one sets the status", async () => {
+test("each wallet carries why it was skipped", async () => {
 	const refusal = await refusedBy(NOBODY, ["not-an-address", "someone@ecash.love"]);
 	expect(refusal.wallets).toEqual([
 		{ address: "not-an-address", reason: "address-unusable" },
 		{ address: "someone@ecash.love", reason: "cannot-prove-delivery" },
 	]);
-
-	expect(statusForWallets(refusal.wallets)).toBe(422);
-	expect(statusForWallets([{ address: "a@b.com", reason: "address-unusable" }])).toBe(400);
-	expect(
-		statusForWallets([
-			{ address: "a@b.com", reason: "unreachable" },
-			{ address: "c@d.com", reason: "cannot-prove-delivery" },
-		]),
-	).toBe(502);
 });
 
 test("a private host in an address is refused before anything is fetched", async () => {
@@ -109,7 +100,7 @@ const METADATA =
 const ISSUED_INVOICE =
 	"lnbc210n1p4xuft9sp5yltzwvshnfujcwt6gvrwtxttgyp90766g6q33z4zt60k9eeqw3mspp5zyxunh4dd0mpptmq23dpqyfzu6p0gl4zzzekdczrmwjnj0jfqu7qhp5vq6e2dhqtvmm375umz70kg84peq3dvjdpdetg7yjgr2arq9ydvnqxq9z0rgqcqpnrzjqt9dfmzv3vxu93crtgvf37teerr3dx7l7a8qrttv57h2t8v9ck0gkrvumyqqh5cqqyqqqqqqqqqq3wcqjq9qxpqysgqjlcdljhwzcprcx0wz9gxdsjjjszd0fqvmxv8zxwa2u75vpqk8r8s434yl4s4qu3kzkwkhvwrkq5a9khusallkugppjpghwlsd4kffuqpakddlx";
 
-function answering(routes: Record<string, unknown>, seen: string[] = []): Send {
+function answering(routes: Record<string, unknown>, seen: string[] = []): WalletFetch {
 	return async (url) => {
 		seen.push(url);
 		const body = routes[url];
@@ -132,7 +123,7 @@ function servedBy(overrides: Partial<Record<string, unknown>> = {}): Record<stri
 }
 
 test("the wallets are tried in order and the first one that answers wins", async () => {
-	const send = answering({
+	const walletFetch = answering({
 		...servedBy(),
 		[`${CALLBACK}?amount=21000`]: {
 			pr: ISSUED_INVOICE,
@@ -140,7 +131,7 @@ test("the wallets are tried in order and the first one that answers wins", async
 		},
 	});
 	const resolved = await resolve(
-		send,
+		walletFetch,
 		["offline@coinos.io", "charter@coinos.io", "never@coinos.io"],
 		21_000,
 	);
@@ -149,14 +140,13 @@ test("the wallets are tried in order and the first one that answers wins", async
 });
 
 test("a wallet that answers nothing is unreachable, not the payer's mistake", async () => {
-	const send = answering({});
-	const refusal = await refusedBy(send, ["charter@coinos.io"]);
+	const walletFetch = answering({});
+	const refusal = await refusedBy(walletFetch, ["charter@coinos.io"]);
 	expect(refusal.wallets).toEqual([{ address: "charter@coinos.io", reason: "unreachable" }]);
-	expect(statusForWallets(refusal.wallets)).toBe(502);
 });
 
 test("an amount the wallet will not take is its own reason", async () => {
-	const send = answering(
+	const walletFetch = answering(
 		servedBy({
 			[WELL_KNOWN]: {
 				tag: "payRequest",
@@ -167,65 +157,13 @@ test("an amount the wallet will not take is its own reason", async () => {
 			},
 		}),
 	);
-	const refusal = await refusedBy(send, ["charter@coinos.io"]);
+	const refusal = await refusedBy(walletFetch, ["charter@coinos.io"]);
 	expect(refusal.wallets).toEqual([
 		{ address: "charter@coinos.io", reason: "amount-not-accepted" },
 	]);
-	expect(statusForWallets(refusal.wallets)).toBe(400);
 });
 
-test("a quote reports the wallet's range and never asks it for an invoice", async () => {
-	const seen: string[] = [];
-	const send = answering(
-		{ ...servedBy(), [`${CALLBACK}?amount=21000`]: { pr: ISSUED_INVOICE } },
-		seen,
-	);
-	const served = await quote(send, ["charter@coinos.io"], 21_000);
-
-	expect(served.won).toEqual({
-		address: "charter@coinos.io",
-		minMsat: 1_000,
-		maxMsat: 100_000_000,
-		metadata: METADATA,
-	});
-	expect(served.refusals).toEqual([]);
-	expect(seen).toEqual([WELL_KNOWN]);
-});
-
-test("a quote passes over the same wallets a create would, and hands back why", async () => {
-	const send = answering(servedBy());
-	const served = await quote(send, ["someone@zeuspay.com", "charter@coinos.io"], 21_000);
-
-	expect(served.won.address).toBe("charter@coinos.io");
-	expect(served.refusals).toEqual([
-		{ address: "someone@zeuspay.com", reason: "cannot-prove-delivery" },
-	]);
-});
-
-test("a quote for an amount nobody takes refuses exactly as a create does", async () => {
-	const send = answering(
-		servedBy({
-			[WELL_KNOWN]: {
-				tag: "payRequest",
-				callback: CALLBACK,
-				metadata: METADATA,
-				minSendable: 1_000,
-				maxSendable: 5_000,
-			},
-		}),
-	);
-	try {
-		await quote(send, ["charter@coinos.io"], 21_000);
-		throw new Error("the quote was served when it should have refused");
-	} catch (no: unknown) {
-		if (!(no instanceof NoWalletAvailable)) {
-			throw no;
-		}
-		expect(no.wallets).toEqual([{ address: "charter@coinos.io", reason: "amount-not-accepted" }]);
-	}
-});
-
-function servingMetadata(metadata: string, seen: string[] = []): Send {
+function servingMetadata(metadata: string, seen: string[] = []): WalletFetch {
 	return answering(
 		{
 			...servedBy({
@@ -244,33 +182,29 @@ function servingMetadata(metadata: string, seen: string[] = []): Send {
 }
 
 test("an invoice that does not match the metadata is refused, not minted", async () => {
-	const send = servingMetadata(
+	const walletFetch = servingMetadata(
 		'[["text/plain","Paying somebody else"],["text/identifier","charter@coinos.io"]]',
 	);
-	const refusal = await refusedBy(send, ["charter@coinos.io"]);
+	const refusal = await refusedBy(walletFetch, ["charter@coinos.io"]);
 	expect(refusal.wallets).toEqual([{ address: "charter@coinos.io", reason: "invoice-refused" }]);
-	expect(statusForWallets(refusal.wallets)).toBe(422);
 });
 
 test("metadata naming another account is refused before an invoice is asked for", async () => {
 	const seen: string[] = [];
-	const send = servingMetadata('[["text/identifier","mallory@coinos.io"]]', seen);
-	const refusal = await refusedBy(send, ["charter@coinos.io"]);
+	const walletFetch = servingMetadata('[["text/identifier","mallory@coinos.io"]]', seen);
+	const refusal = await refusedBy(walletFetch, ["charter@coinos.io"]);
 	expect(refusal.wallets).toEqual([
 		{ address: "charter@coinos.io", reason: "cannot-prove-delivery" },
 	]);
 	expect(seen).toEqual([WELL_KNOWN]);
 });
 
-test("metadata naming nobody is refused, and so is a quote against it", async () => {
-	const send = servingMetadata('[["text/plain","Paying charter"]]');
-	const refusal = await refusedBy(send, ["charter@coinos.io"]);
+test("metadata naming nobody is refused", async () => {
+	const walletFetch = servingMetadata('[["text/plain","Paying charter"]]');
+	const refusal = await refusedBy(walletFetch, ["charter@coinos.io"]);
 	expect(refusal.wallets).toEqual([
 		{ address: "charter@coinos.io", reason: "cannot-prove-delivery" },
 	]);
-	await expect(quote(send, ["charter@coinos.io"], 21_000)).rejects.toBeInstanceOf(
-		NoWalletAvailable,
-	);
 });
 
 test("the address is matched whatever its case, and as text/email too", () => {

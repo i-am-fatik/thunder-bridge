@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { bolt11 } from "../sdk/test/encode.ts";
 import { askVerify, mintChecked } from "./lnurl.ts";
-import type { Send } from "./outbound.ts";
+import type { WalletFetch } from "./outbound.ts";
 import { sha256Hex } from "./sha256.ts";
 
 vi.mock("node:dns/promises", () => ({ Resolver: everyHostResolvesPublic }));
@@ -29,7 +29,7 @@ function wallet(served: {
 	verify?: unknown;
 	nostr?: boolean;
 	seen?: string[];
-}): Send {
+}): WalletFetch {
 	const pr = served.pr ?? invoiceFor(METADATA);
 	return async (url) => {
 		served.seen?.push(url);
@@ -50,7 +50,7 @@ function wallet(served: {
 	};
 }
 
-function mint(walletFetch: Send, nostrReceiptRequest: string | null = null) {
+function mint(walletFetch: WalletFetch, nostrReceiptRequest: string | null = null) {
 	return mintChecked(walletFetch, ADDRESS, 21_000, nostrReceiptRequest, AbortSignal.timeout(5000));
 }
 

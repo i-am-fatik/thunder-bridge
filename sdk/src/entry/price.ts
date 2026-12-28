@@ -1,4 +1,4 @@
-export { minorScaleOf, minorUnitsOf } from "../currency.js";
+export { decimalsOf, minorUnitsPerMajor } from "../currency.js";
 export type { AmountFault } from "../errors.js";
 export { AmountError } from "../errors.js";
 export type { MedianOptions, Ticker } from "../price.js";

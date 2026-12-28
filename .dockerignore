@@ -1,9 +1,0 @@
-node_modules
-data/
-.env
-.git
-.idea
-.DS_Store
-README.md
-Dockerfile
-.dockerignore

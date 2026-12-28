@@ -44,10 +44,6 @@ jobs:
         run: node tools/readme-check.ts .
       - name: a reference nobody regenerated, or an export with no tsdoc to generate it from
         run: node tools/api-reference.ts --check .
-      - name: a recipe that stopped compiling, or a manifest nobody regenerated
-        run: node tools/recipes.ts --check .
-      - name: a demo page nobody regenerated after the recipe moved
-        run: node tools/demo.ts --check .
       - name: a readme example or a recipe that no longer compiles against the client it documents
         run: |
           fences=$(mktemp -d)
@@ -62,19 +58,8 @@ jobs:
           npm install --silent ./thunder-bridge-*.tgz typescript@5 @types/node
           npx tsc --strict --noEmit --skipLibCheck --target ES2022 --module NodeNext \
             --moduleResolution nodenext --lib ES2022,DOM --types node src/*.ts
-      - name: one version for the gateway and the client it talks to
-        run: |
-          stated() { awk '/^info:/ { inside = 1 } inside && /^  version:/ { print $2; exit }' "$1"; }
-          gateway_spec=$(stated openapi.yaml)
-          gateway_package=$(node -p "require('./package.json').version")
-          client_spec=$(stated sdk/openapi.yaml)
-          client_package=$(node -p "require('./sdk/package.json').version")
-          for other in "$gateway_package" "$client_spec" "$client_package"; do
-            test "$gateway_spec" = "$other" || {
-              echo "one release, four version lines: $gateway_spec $gateway_package $client_spec $client_package"
-              exit 1
-            }
-          done
+      - name: one version for the repository and the package
+        run: test "$(jq -r .version package.json)" = "$(jq -r .version sdk/package.json)"
 
   client:
     name: a regression in the SDK on node ${{ matrix.node }}, or a package nobody can consume
@@ -112,11 +97,3 @@ jobs:
       - run: npm audit --audit-level=moderate
       - run: npm audit --audit-level=moderate
         working-directory: sdk
-
-  image:
-    name: the artifact that actually ships
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build --tag thunder-bridge:ci .
