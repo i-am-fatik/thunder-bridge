@@ -103,8 +103,7 @@ const ISSUED_INVOICE =
 function answering(routes: Record<string, unknown>, seen: string[] = []): WalletFetch {
 	return async (url) => {
 		seen.push(url);
-		const body = routes[url];
-		return body ? Response.json(body) : new Response("no route", { status: 404 });
+		return url in routes ? Response.json(routes[url]) : new Response("no route", { status: 404 });
 	};
 }
 
@@ -137,6 +136,37 @@ test("the wallets are tried in order and the first one that answers wins", async
 	);
 	expect(resolved.address).toBe("charter@coinos.io");
 	expect(resolved.verifyUrl).toBe(PROOF_URL);
+});
+
+const MALFORMED = "https://coinos.io/.well-known/lnurlp/malformed";
+const MALFORMED_CALLBACK = "https://coinos.io/api/lnurl/malformed";
+const MALFORMED_INVOICE = `${MALFORMED_CALLBACK}?amount=21000`;
+const WELL_FORMED = {
+	tag: "payRequest",
+	callback: MALFORMED_CALLBACK,
+	metadata: METADATA.replaceAll("charter", "malformed"),
+	minSendable: 1_000,
+	maxSendable: 100_000_000,
+};
+
+test.each([
+	["null for its address", { [MALFORMED]: null }],
+	["a number for its callback", { [MALFORMED]: { ...WELL_FORMED, callback: 5 } }],
+	["null for an invoice", { [MALFORMED]: WELL_FORMED, [MALFORMED_INVOICE]: null }],
+	[
+		"a number for an invoice",
+		{ [MALFORMED]: WELL_FORMED, [MALFORMED_INVOICE]: { pr: 7, verify: PROOF_URL } },
+	],
+])("a wallet that serves %s is passed over for the next one", async (_, malformed) => {
+	const walletFetch = answering({
+		...servedBy(),
+		...malformed,
+		[`${CALLBACK}?amount=21000`]: { pr: ISSUED_INVOICE, verify: PROOF_URL },
+	});
+
+	const resolved = await resolve(walletFetch, ["malformed@coinos.io", "charter@coinos.io"], 21_000);
+
+	expect(resolved.address).toBe("charter@coinos.io");
 });
 
 test("a wallet that answers nothing is unreachable, not the payer's mistake", async () => {

@@ -98,6 +98,11 @@ yet. Do not take NWC payments with it.
   header there. Every request to a wallet is a GET.
 - `structured-headers` and `@noble/ciphers` are no longer installed with the package.
 
+### Fixed
+
+- A wallet that answers with JSON of another shape than LUD-06 asks for is refused as `unreachable`,
+  and `invoiceFrom` asks the next address on the list. It used to throw a `TypeError` and stop there.
+
 ## 3.0.2
 
 ### Changed

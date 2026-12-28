@@ -176,6 +176,14 @@ describe("an order is not charged twice", () => {
     expect(kit.delivered).toEqual([order]);
   });
 
+  it("asks the buyer to try again when the wallet answers with null", async () => {
+    const kit = aShop();
+    const order = await kit.shop.createOrder(sats(21), "A-1");
+    kit.wallet.answer = () => Response.json(null);
+
+    expect(await kit.shop.requestInvoice(order)).toEqual({ state: "try-again" });
+  });
+
   it("mints nothing while the wallet cannot say whether the first was paid", async () => {
     const kit = aShop();
     const { order, invoice } = await shown(kit);

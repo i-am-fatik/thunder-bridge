@@ -725,7 +725,7 @@ export class Shop {
         lightningAddress,
         AbortSignal.timeout(ANSWER_WITHIN_MS),
       );
-      if (pay.tag !== "payRequest" || !isText(pay.callback) || !isText(pay.metadata)) {
+      if (!isText(pay.metadata)) {
         return null;
       }
       this.wallet = { pay, until: Date.now() + WALLET_REMEMBERED_MS };

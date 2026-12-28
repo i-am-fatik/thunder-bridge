@@ -121,6 +121,17 @@ describe("a printed QR is paid from the payer's phone alone", () => {
     expect(phone.shown).toEqual([]);
   });
 
+  it("says the wallet is unreachable when it answers with null", async () => {
+    const wallet = new StubWallet();
+    wallet.answer = () => Response.json(null);
+    const phone = aPhone(wallet, recorded);
+
+    await expect(startPrintedPayment(TABLE, FIVE_THOUSAND_SATS, phone.options)).rejects.toMatchObject({
+      reason: "unreachable",
+    });
+    expect(phone.shown).toEqual([]);
+  });
+
   it("picks an unfinished payment up when the link is opened again", async () => {
     const wallet = new StubWallet();
     const phone = aPhone(wallet, recorded);

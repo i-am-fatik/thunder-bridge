@@ -64,6 +64,14 @@ describe("the phone tells the shop of an invoice and then proves it", () => {
     expect(kit.store.sales().map((sale) => sale.printedCodeId)).toEqual([TABLE_4]);
   });
 
+  it("asks the phone to come back later when the wallet answers with null", async () => {
+    const kit = aPrintingShop();
+    const invoice = kit.wallet.issue(PRICE_MSAT);
+    kit.wallet.answer = () => Response.json(null);
+
+    expect(await kit.shop.recordPrintedPayment(proof(invoice))).toBe("try-again");
+  });
+
   it("records it as well at a wallet whose invoices last a month", async () => {
     const kit = aPrintingShop();
     const invoice = kit.wallet.issue(PRICE_MSAT, undefined, 30 * DAY_SECS);

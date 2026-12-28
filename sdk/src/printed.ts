@@ -2,10 +2,9 @@ import { decodeInvoice } from "../../core/bolt11.js";
 import {
   type Bound,
   bindInvoice,
-  type CallbackInvoice,
   callbackFor,
-  type PayRequest,
   payRequestUrl,
+  readPayRequest,
   readVerify,
   refuseForeignVerify,
   refuseUnlessItTakes,
@@ -241,21 +240,21 @@ async function mintOnThePhone(
   { lightningAddress, id, nostrReceipts }: PrintedCode,
   amountMsat: number,
 ): Promise<Bound> {
-  const pay = await fetched<PayRequest>(payRequestUrl(lightningAddress));
+  const pay = readPayRequest(lightningAddress, await fetched(payRequestUrl(lightningAddress)));
   refuseUnlessItTakes(lightningAddress, pay, amountMsat);
   const asked =
     nostrReceipts === null || walletKeyOf(pay) === null
       ? null
       : nostrReceiptRequestFor(nostrReceipts, amountMsat, id);
-  const invoice = await fetched<CallbackInvoice>(callbackFor(pay, amountMsat, asked));
-  const bound = bindInvoice(lightningAddress, pay, invoice, amountMsat, asked);
+  const said = await fetched(callbackFor(pay, amountMsat, asked));
+  const bound = bindInvoice(lightningAddress, pay, said, amountMsat, asked);
   refuseForeignVerify(bound);
-  refuseUnlessOpen(bound, readVerify(await fetched<unknown>(bound.verifyUrl)));
+  refuseUnlessOpen(bound, readVerify(await fetched(bound.verifyUrl)));
 
   return bound;
 }
 
-async function fetched<T>(url: string): Promise<T> {
+async function fetched(url: string): Promise<unknown> {
   try {
     const answer = await fetch(url, {
       cache: "no-store",
@@ -263,7 +262,7 @@ async function fetched<T>(url: string): Promise<T> {
       signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
     });
 
-    return (await answer.json()) as T;
+    return await answer.json();
   } catch (cause: unknown) {
     throw new SellerWalletError("unreachable", String(cause));
   }

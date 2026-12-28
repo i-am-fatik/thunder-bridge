@@ -56,8 +56,6 @@ export type PayRequest = {
 	nostrPubkey?: string;
 };
 
-export type CallbackInvoice = { pr: string; verify?: string | null };
-
 const NAMES_ONE_ACCOUNT = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
 const NOSTR_KEY = /^[0-9a-f]{64}$/;
 
@@ -91,7 +89,16 @@ export async function payRequestOf(
 	address: string,
 	deadline: AbortSignal,
 ): Promise<PayRequest> {
-	return answered<PayRequest>(walletFetch, payRequestUrl(address), deadline);
+	return readPayRequest(address, await answered(walletFetch, payRequestUrl(address), deadline));
+}
+
+export function readPayRequest(address: string, said: unknown): PayRequest {
+	const pay = Object(said) as PayRequest;
+	if (pay.tag !== "payRequest" || typeof pay.callback !== "string" || pay.callback === "") {
+		throw new SellerWalletError("unreachable", `${address} answered with no payRequest`);
+	}
+
+	return pay;
 }
 
 /** Where an address serves its payRequest, refusing one that can never prove a payment */
@@ -105,9 +112,6 @@ export function payRequestUrl(address: string): string {
 }
 
 export function refuseUnlessItTakes(address: string, pay: PayRequest, amountMsat: number): void {
-	if (pay.tag !== "payRequest" || !pay.callback) {
-		throw new SellerWalletError("unreachable", `${address} answered with no payRequest`);
-	}
 	if (!namesTheAddress(pay.metadata, address)) {
 		throw new SellerWalletError(
 			"cannot-prove-delivery",
@@ -156,13 +160,9 @@ async function mintBound(
 	const pay = await payRequestOf(walletFetch, address, deadline);
 	refuseUnlessItTakes(address, pay, amountMsat);
 	const asked = walletKeyOf(pay) === null ? null : nostrReceiptRequest;
-	const invoice = await answered<CallbackInvoice>(
-		walletFetch,
-		callbackFor(pay, amountMsat, asked),
-		deadline,
-	);
+	const said = await answered(walletFetch, callbackFor(pay, amountMsat, asked), deadline);
 
-	return bindInvoice(address, pay, invoice, amountMsat, asked);
+	return bindInvoice(address, pay, said, amountMsat, asked);
 }
 
 export function callbackFor(
@@ -181,21 +181,22 @@ export function callbackFor(
 export function bindInvoice(
 	address: string,
 	pay: PayRequest,
-	invoice: CallbackInvoice,
+	said: unknown,
 	amountMsat: number,
 	nostrReceiptRequest: string | null,
 ): Bound {
-	if (!invoice.pr) {
+	const { pr, verify } = Object(said) as Record<string, unknown>;
+	if (typeof pr !== "string" || pr === "") {
 		throw new SellerWalletError("unreachable", `${address} returned no invoice`);
 	}
-	if (!invoice.verify || !publicHttps(invoice.verify)) {
+	if (typeof verify !== "string" || !publicHttps(verify)) {
 		throw new SellerWalletError(
 			"cannot-prove-delivery",
 			`${address} publishes no usable LUD-21 verify URL`,
 		);
 	}
 
-	const issued = decodeIssued(address, invoice.pr);
+	const issued = decodeIssued(address, pr);
 	if (issued.amountMsat !== amountMsat) {
 		throw new SellerWalletError(
 			"invoice-refused",
@@ -211,8 +212,8 @@ export function bindInvoice(
 
 	return {
 		address,
-		bolt11: invoice.pr,
-		verifyUrl: invoice.verify,
+		bolt11: pr,
+		verifyUrl: verify,
 		paymentHash: issued.paymentHash,
 		expiresAtSecs: issued.expiresAtSecs,
 		callback: pay.callback,
@@ -269,13 +270,13 @@ export function namesInvoice(answer: VerifyAnswer, bolt11: string): boolean {
 	return answer.invoice?.toLowerCase() === bolt11.toLowerCase();
 }
 
-async function answered<T>(
+async function answered(
 	walletFetch: WalletFetch,
 	url: string,
 	deadline: AbortSignal,
-): Promise<T> {
+): Promise<unknown> {
 	try {
-		return await answeredJson<T>(walletFetch, url, { deadline });
+		return await answeredJson(walletFetch, url, { deadline });
 	} catch (cause: unknown) {
 		throw plainFetchNeededOr(cause);
 	}
@@ -302,9 +303,7 @@ export async function askVerify(
 	verifyUrl: string,
 	deadline?: AbortSignal,
 ): Promise<VerifyAnswer> {
-	return readVerify(
-		await answeredJson<unknown>(walletFetch, verifyUrl, { staysOnOrigin: true, deadline }),
-	);
+	return readVerify(await answeredJson(walletFetch, verifyUrl, { staysOnOrigin: true, deadline }));
 }
 
 export function readVerify(said: unknown): VerifyAnswer {
@@ -432,11 +431,11 @@ function isNothingButAHost(domain: string): boolean {
 	}
 }
 
-async function answeredJson<T>(
+async function answeredJson(
 	walletFetch: WalletFetch,
 	url: string,
 	sent: Pick<Sent, "deadline" | "staysOnOrigin">,
-): Promise<T> {
+): Promise<unknown> {
 	const answer = await ask(walletFetch, url, { headers: { accept: "application/json" }, ...sent });
 	if (!answer.ok) {
 		throw new Error(`${url} answered ${answer.status}`);
@@ -445,5 +444,5 @@ async function answeredJson<T>(
 		throw new Error(`${url} answered with more than the ${BODY_LIMIT_BYTES} bytes we read`);
 	}
 
-	return JSON.parse(answer.body) as T;
+	return JSON.parse(answer.body);
 }
