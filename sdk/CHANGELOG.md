@@ -18,10 +18,10 @@ releases a version number once it has been published.
 The gateway is gone, and everything that only worked through it. The payer's page asks the
 recipient's wallet and the shop believes the preimage, with nothing of anyone's in between.
 
-3.0.1 is the last version on npm with a gateway, bank transfers and NWC. It stays there and gets
-no more fixes. One fault stays in it: `serve.nwcVerify` and `nwcSettlement` take the wallet's
-preimage as proof of payment, and NIP-47 lets a wallet return it for an invoice nobody has paid
-yet. Do not take NWC payments with it.
+3.0.1 is the last version on npm with a gateway, bank transfers and NWC. It stays there and gets no
+more fixes. Do not take NWC payments with it: `serve.nwcVerify` and `nwcSettlement` take the
+wallet's preimage as proof of payment, and NIP-47 lets a wallet return it for an invoice nobody has
+paid yet.
 
 ### Added
 
@@ -29,11 +29,11 @@ yet. Do not take NWC payments with it.
   over a storage you bring, marks an order paid on a preimage alone, and finds the payments
   of closed pages in `reconcile`, which you call once a minute.
 - `thunder-bridge/page`, the payer's page of such a shop. `watchInvoice` asks the recipient's
-  wallet every three seconds and proves the answer, `startPrintedPayment` pays a printed QR even while
-  the shop is down.
-- `plainFetch`, for a runtime that cannot pin a connection, such as Cloudflare Workers. Pass
-  it to `invoiceFrom` or `Shop` by name. Without it such a runtime now gets a
-  `PlainFetchNeededError` that says so.
+  wallet every three seconds and proves the answer, `startPrintedPayment` pays a printed QR even
+  while the shop is down.
+- `plainFetch`, for a runtime that cannot pin a connection, such as Cloudflare Workers. Pass it as
+  the third argument of `invoiceFrom` or as `walletFetch` in the settings of `Shop`. Without it
+  `invoiceFrom` and `shop.requestInvoice` throw a `PlainFetchNeededError` on Workers.
 - Nostr receipts, off unless you set `nostrReceipts`. They are public, so anyone can add up your
   sales.
 - A recipe, `examples/checkout-without-a-gateway`, that runs on Cloudflare Workers with D1 or
@@ -43,25 +43,25 @@ yet. Do not take NWC payments with it.
 
 - **Breaking.** The entry point `thunder-bridge/bank`, with `bankAgent`, `fioStatement`,
   `BankAgentConfig`, `BankOrder`, `BankTransfer`, `BankTransferParams`, `BankVerifyConfig`, `Credit`,
-  `FioConfig` and `Statement`. Nothing replaces it. 3.0.1 is the last version that had it.
+  `FioConfig` and `Statement`. Nothing replaces it.
 - **Breaking.** The entry point `thunder-bridge/nwc`, with `askWallet`, `nwcConnection`,
   `nwcHoldInvoice`, `nwcInvoice`, `nwcPay`, `nwcSettlement`, `nwcVerifyUrl`, `NwcConnection`,
-  `NwcInvoice`, `NwcRailConfig` and `NwcVerifyConfig`. Nothing replaces it. 3.0.1 is the last
-  version that had it.
+  `NwcInvoice`, `NwcRailConfig` and `NwcVerifyConfig`. Nothing replaces it.
 - **Breaking.** `spdToSvg` and `spdToDataUrl` from `thunder-bridge/qr`, the Czech bank QR. `qrToSvg`
   and `qrToDataUrl` still draw any text you give them.
 - **Breaking.** From `thunder-bridge`, everything below.
 
 | Removed | Use instead |
 |---|---|
-| `ThunderBridge`, `ThunderBridgeOptions`, `Gateways`, `GatewaysOptions` | `Shop` |
-| `PaymentRequest`, `PaymentRequestInit`, `PaymentRequestOptions` | `shop.requestInvoice` on the server, `watchInvoice` on the page |
+| `ThunderBridge`, `ThunderBridgeOptions`, `Gateways`, `GatewaysOptions` | `Shop`. Its `lightningAddress` is one address. Only `invoiceFrom` still takes a list and falls back to the next one |
+| `PaymentRequest`, `PaymentRequestInit`, `PaymentRequestOptions` | `shop.requestInvoice` on the server and `watchInvoice` on the page, or `startPrintedPayment` on a page with no server |
 | `Charge`, `CreateOptions`, `Quote`, `Minted`, `MintedPayment`, `Payment`, `PaymentStatus`, `Priced`, `Order`, `Leg` | `shop.createOrder` and `shop.requestInvoice` |
 | `Held`, `WaitOptions`, `FollowOptions`, `AttendOptions`, `Handover`, `WatchedPayment` | `watchInvoice` on the page, `shop.reconcile` on the schedule |
 | `Settlement`, `WebhookHandlers`, `WebhookOptions`, `WebhookCredential`, `Serve`, `Handler` | `deliver` in the settings of `Shop` |
 | `Rail`, `Rails`, `RailConfig`, `LightningRailConfig`, `LightningRailSettings` | `Shop` |
 | `LightningVerifyConfig`, `VerifyThrough`, `VerifyPath`, `Relayed`, `relayedVerifyUrl`, `answerVerifyChallenge` | nothing, the wallet is asked directly |
-| `TriggerConfig`, `TriggerSettings`, `SocketTicket`, `TicketOptions`, `WatchTicketConfig` | nothing, a shop learns of a payment from the page or on its next run |
+| `TriggerConfig`, `TriggerSettings` | `printedLink` and `startPrintedPayment`. `serve.lnurlPay` is gone, so an LNURL code that points at it stops working and has to be printed again |
+| `SocketTicket`, `TicketOptions`, `WatchTicketConfig` | nothing, a shop learns of a payment from the page or on its next run |
 | `proveOrigin`, `UnverifiedRecipientError`, `Provable` | nothing to call, `Shop` checks every invoice before it is shown |
 | `proveSettlement`, `agreesWithItself`, `SelfConsistent` | `shop.askWhetherPaid`, or `preimageMatchesHash` for a preimage you hold |
 | `proveWrapped`, `wrapFeeCeiling`, `WrapAllowance`, `WrapRefusedError`, `WrapRefusalCode` | nothing |
@@ -71,8 +71,9 @@ yet. Do not take NWC payments with it.
 
 - `openapi.yaml` is no longer in the package, because there is no server it describes.
 - The recipes `tip-jar`, `pay-me`, `fiat-checkout`, `resume-a-wait`, `watch-a-place` and
-  `run-a-gateway`. `checkout-without-a-gateway` covers the first four, a printed QR in it covers
-  `watch-a-place`, and nothing replaces `run-a-gateway`.
+  `run-a-gateway`. In `checkout-without-a-gateway` an order covers `tip-jar` and `resume-a-wait`,
+  a printed QR covers `pay-me`, and the `takings` view covers `watch-a-place`. For `fiat-checkout`
+  pass `fiat(...)` to `shop.createOrder`. Nothing replaces `run-a-gateway`.
 
 ### Changed
 
@@ -88,20 +89,22 @@ yet. Do not take NWC payments with it.
 | `issuedAt` of an invoice | `issuedAtSecs` |
 
 - **Breaking.** `NoWalletAvailableError` is a plain error and no longer a `ProblemError`, so it has no
-  `status`, `type`, `title` or `detail`. Its name and its `wallets` are as they were.
+  `status`, `type`, `title` or `detail`, and its constructor takes only `wallets`. Its name and its
+  `wallets` are as they were.
 - **Breaking.** Node 22.12 is the oldest supported, the oldest one the tests run on.
 - **Breaking.** The package ships ES modules only. `require("thunder-bridge")` still works, because
   every supported Node loads an ES module that way, though 22.12 prints a warning that it is
-  experimental. In a CommonJS file TypeScript takes the import from 5.8 on, under `module: nodenext`,
-  and refuses it under `node16` and `node18`.
-- **Breaking.** A `Send` of your own gets no `method` and no `body` in `sent`, and `accept` is the only
-  header there. Every request to a wallet is a GET.
+  experimental. In a CommonJS file TypeScript refuses the import under `module: node16` and `node18`,
+  and under `nodenext` before 5.8.
+- **Breaking.** A `WalletFetch` of your own gets no `method` and no `body` in `sent`, and `accept`
+  is the only header there. Every request to a wallet is a GET.
 - `structured-headers` and `@noble/ciphers` are no longer installed with the package.
 
 ### Fixed
 
-- A wallet that answers with JSON of another shape than LUD-06 asks for is refused as `unreachable`,
-  and `invoiceFrom` asks the next address on the list. It used to throw a `TypeError` and stop there.
+- A wallet that answers `null`, or sends a number or an object as its `callback` or `pr`, is refused
+  as `unreachable`, and `invoiceFrom` asks the next address on the list. It used to throw a
+  `TypeError` and stop there.
 
 ## 3.0.2
 

@@ -16,7 +16,7 @@ const LNURL_HRP = "lnurl";
 
 const RESOLVE_TIMEOUT_MS = 30_000;
 
-/** An invoice a lightning address issued, with everything needed to watch and to prove it */
+/** An invoice a lightning address issued, `expiresAtSecs` is in unix seconds */
 export type Resolved = {
 	address: string;
 	bolt11: string;

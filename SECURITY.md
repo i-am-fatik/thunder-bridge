@@ -13,11 +13,13 @@ The `thunder-bridge` npm package from version 4 on, and the recipe in `examples/
 
 - have an order marked paid without the preimage of its invoice
 - have a shop show an invoice that is not the recipient's own
-- reach an address the outbound guard refuses
+- reach an address [the host guard](docs/proving-a-payment.md#the-host-guard) refuses
 
-[Who you still have to trust](docs/proving-a-payment.md#who-you-still-have-to-trust)
-lists what is not promised. A report that one of those does not hold is a
-documentation question, not a vulnerability.
+What is not promised is in
+[who you still have to trust](docs/proving-a-payment.md#who-you-still-have-to-trust) and
+[what follows from that](docs/proving-a-payment.md#what-follows-from-that), and `plainFetch`
+goes without the pin of the host guard. A report of one of those limits is a documentation
+question, not a vulnerability.
 
 ## What is not in scope
 

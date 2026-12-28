@@ -1,7 +1,7 @@
 {
   "name": "thunder-bridge",
   "version": "4.0.0",
-  "description": "Take Bitcoin Lightning payments in JavaScript, paid straight into your own wallet. No node and no custodian, and every payment proved by its preimage.",
+  "description": "Take Bitcoin Lightning payments in JavaScript, paid straight into your own wallet. No node to run, nobody holds the money on the way, and every order is proved by its preimage.",
   "author": "i-am-fatik",
   "homepage": "https://agora.gripe/en/tools/thunder-bridge",
   "repository": {
@@ -78,7 +78,6 @@
     "lud-21",
     "lightning-address",
     "non-custodial",
-    "trustless",
     "payments"
   ],
   "license": "MIT",

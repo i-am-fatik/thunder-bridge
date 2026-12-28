@@ -79,7 +79,10 @@ function flattened(declaration: ts.InterfaceDeclaration, checker: ts.TypeChecker
 		const optional = property.flags & ts.SymbolFlags.Optional ? "?" : "";
 		const held = checker.getTypeOfSymbolAtLocation(property, declaration);
 
-		return `\t${property.getName()}${optional}: ${checker.typeToString(held)};`;
+		const said = documentationOf(property, checker).replace(/\s+/g, " ");
+		const comment = said === "" ? "" : `\t/** ${said} */\n`;
+
+		return `${comment}\t${property.getName()}${optional}: ${checker.typeToString(held)};`;
 	});
 
 	return [`interface ${declaration.name.getText()} {`, ...fields, "}"].join("\n");
@@ -233,8 +236,8 @@ export function referenceFrom(doors: Map<string, Item[]>): string {
 		"# The whole surface",
 		"",
 		"Generated from the TSDoc on each export by [`tools/api-reference.ts`](../tools/api-reference.ts).",
-		"Nothing here is written by hand, so nothing here can be out of date. Run",
-		"`bun tools/api-reference.ts` after changing an export, and CI refuses a diff.",
+		"Change the comment in the source, never this file. Run `bun tools/api-reference.ts` after",
+		"changing an export or its comment, and CI refuses a diff.",
 		"",
 	];
 
@@ -267,7 +270,7 @@ export function referenceFrom(doors: Map<string, Item[]>): string {
 				lines.push("| Member | What it does |", "|---|---|");
 				for (const member of item.members) {
 					lines.push(
-						`| <a id="${memberAnchorOf(door, item, member)}"></a>\`${celled(member.signature)}\` | ${celled(member.summary)} |`,
+						`| <a id="${memberAnchorOf(door, item, member)}"></a>\`${celled(member.signature)}\` | ${linked(celled(member.documentation), anchors)} |`,
 					);
 				}
 				lines.push("");

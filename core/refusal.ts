@@ -1,9 +1,21 @@
-/** Why one wallet in the list could not be used */
+/** Why a wallet gave no invoice that can be used */
 export type WalletReason =
+	/** Not a Lightning address on a public host */
 	| "address-unusable"
+	/**
+	 * No answer, an error, an answer of another shape than LUD-06 asks for, or a host that
+	 * resolves to a private address
+	 */
 	| "unreachable"
+	/** The wallet, or the printed code, does not take this amount */
 	| "amount-not-accepted"
+	/**
+	 * Nobody could prove a payment there. The metadata does not name the address, the wallet is
+	 * known to keep the preimage, or its LUD-21 `verify` address is missing, on another origin or
+	 * about another invoice
+	 */
 	| "cannot-prove-delivery"
+	/** The invoice cannot be decoded, is for another amount, does not commit to what was asked, or is not unpaid */
 	| "invoice-refused";
 
 /** One wallet on the list that could not be used, and the reason it could not */

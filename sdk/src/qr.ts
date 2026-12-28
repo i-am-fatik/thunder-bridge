@@ -6,7 +6,7 @@ import { toLnurl } from "../../core/lnurl.js";
 export interface QrOptions {
   /** SVG width and height in pixels, defaults to 256 */
   size?: number;
-  /** Dark module color, defaults to `#000` */
+  /** Dark module color as hex, `rgb()`, `rgba()` or a name, `#000` by default. Others throw */
   color?: string;
 }
 
@@ -35,9 +35,9 @@ export function invoiceToDataUrl(destination: string, options?: QrOptions): stri
 }
 
 /**
- * Render your own LNURL-pay endpoint, the URL `serve.lnurlPay` is mounted on, as
- * the QR a payer scans. It takes the endpoint URL and does the bech32 itself, so
- * do not hand it the output of `toLnurl` - that is what this calls for you.
+ * Render the URL of an LNURL-pay endpoint as the QR a payer scans. It does the bech32
+ * itself, so do not hand it the output of `toLnurl`. This package serves no endpoint. The
+ * one of `you@wallet.example` is `https://wallet.example/.well-known/lnurlp/you`.
  *
  * Nothing is minted and nothing expires, so this is the code a tip jar prints
  * once and an overlay shows all stream

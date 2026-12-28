@@ -33,10 +33,9 @@ const ISO_4217_MINOR_UNITS: Record<string, number> = {
  * How many digits ISO 4217 gives the currency's minor unit, so 2 for a crown and a
  * euro, 0 for a yen and 3 for a dinar.
  *
- * There is no sane default here, which is why an unlisted code throws rather than
- * being treated as two. Assuming two turns 1000 yen into 10 and a dinar into a
- * tenth of itself, and a payment library that guesses at this is a payment library
- * that moves the wrong amount.
+ * It knows BHD, BIF, CLP, CZK, DJF, EUR, GBP, ISK, IQD, JOD, JPY, KRW, KWD, LYD, OMR, PLN,
+ * PYG, RWF, TND, UGX, USD, VND, VUV, XAF, XOF and XPF. Any other code throws an `AmountError`,
+ * because a guess of two would turn 1000 yen into 10.
  */
 export function decimalsOf(currency: string): number {
   const digits = ISO_4217_MINOR_UNITS[currency.toUpperCase()];

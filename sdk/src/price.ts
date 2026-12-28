@@ -20,19 +20,19 @@ export type Ticker = (currency: string) => Promise<number>;
 /** How many venues have to agree, how far apart they may be, and how long an answer is held */
 export interface MedianOptions {
   /**
-   * How many venues have to answer before a price is usable. Two is the floor
-   * worth having, because one venue is a number nobody checked
+   * How many venues have to answer before a price is usable, 2 by default, because one
+   * venue is a number nobody checked
    */
   minVenues?: number;
 
   /**
    * Refuse the lot when the cheapest and dearest answers are further apart than
-   * this many basis points. Venues normally sit inside 50, so a wider spread means
-   * one of them is broken or stale rather than that the market moved
+   * this many basis points, 200 by default. Venues normally sit inside 50, so a wider
+   * spread means one of them is broken or stale rather than that the market moved
    */
   maxSpreadBps?: number;
 
-  /** Hold the last answer this long per currency, so an order page is not four requests */
+  /** How long the last answer is held per currency, 60 seconds by default */
   holdForSecs?: number;
 }
 
@@ -50,7 +50,7 @@ export function coinbase(baseUrl = "https://api.coinbase.com"): Ticker {
   };
 }
 
-/** Kraken, CASP authorised by the Central Bank of Ireland. Quotes EUR and USD, no CZK */
+/** Kraken, CASP authorised by the Central Bank of Ireland. Quotes EUR, GBP, JPY and USD, no CZK */
 export function kraken(baseUrl = "https://api.kraken.com"): Ticker {
   return async (currency: string) => {
     const asked = currency.toUpperCase();
@@ -72,7 +72,7 @@ export function kraken(baseUrl = "https://api.kraken.com"): Ticker {
 }
 
 /**
- * Bitstamp, CASP authorised by the CSSF in Luxembourg. Quotes EUR and USD, no CZK.
+ * Bitstamp, CASP authorised by the CSSF in Luxembourg. Quotes EUR, GBP and USD, no CZK.
  *
  * An unknown pair is answered with a `200` and the whole ticker list, whose first
  * entry is BTC/USD, so asking it for CZK and reading the number would quote a
@@ -111,14 +111,13 @@ export function coinmate(baseUrl = "https://coinmate.io"): Ticker {
  * Ask several venues and take the middle answer, refusing the lot when they
  * disagree too much.
  *
- * The default is the four MiCA authorised venues below, and every one of them is
- * replaceable: pass your own list, or one venue, or a function that reads a price
- * you already have. A venue that does not quote the currency is skipped rather
+ * The default is `coinbase`, `kraken`, `bitstamp` and `coinmate`. Pass your own list to
+ * replace them, and set `minVenues` to 1 when it holds a single one, because two have to
+ * answer by default. A venue that does not quote the currency is skipped rather
  * than fatal, which for CZK leaves Coinbase and Coinmate.
  *
- * The middle is taken rather than the mean so one stuck venue moves the answer by
- * nothing instead of by half its error, and the spread check is what catches the
- * stuck venue that stays inside the pack.
+ * With three answers or more, one stuck venue hardly moves the middle. With two, as for CZK,
+ * the middle is their mean and moves by half the error.
  */
 export function medianOf(
   tickers: Ticker[] = [coinbase(), kraken(), bitstamp(), coinmate()],
@@ -171,9 +170,7 @@ export function medianOf(
  * millisatoshi is worth nothing and belongs to the recipient rather than to a
  * rounding rule.
  *
- * `spreadBps` is yours to set, in basis points, and defaults to none. The rate moves
- * while an order waits to be paid, so a shop pricing in fiat is carrying that
- * volatility whether or not it charges for it
+ * `spreadBps` is what you add over the rate, in basis points, none by default
  */
 export function msatFor(
   amountMinor: number,

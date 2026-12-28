@@ -23,7 +23,12 @@ export type Answer = {
 
 export type Verified = { address: string; family: number };
 
-/** Carries one request to an address ask() already verified, so nothing resolves the name again */
+/**
+ * Sends one GET to a wallet. Return a redirect as it came and never follow it, because every
+ * hop is checked before the next request. `sent.headers` holds the headers to send and `signal`
+ * ends the request. `at` holds the addresses that were checked, each an `address` and a `family`
+ * of 4 or 6. Connect to one of them, or the name is resolved again and nobody checks the result
+ */
 export type WalletFetch = (
 	url: string,
 	sent: Sent,

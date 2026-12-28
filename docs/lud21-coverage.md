@@ -1,43 +1,26 @@
 # Which wallets work
 
-A payment can be proved only when the recipient's lightning address
-publishes a LUD-21 `verify` URL **and** releases the preimage through it. Support is
-measured, because only two pages on the web name any implementer.
-[`tools/lud21-harvest.ts`](../tools/lud21-harvest.ts) harvests live lightning
-addresses from nostr `lud16` fields, mints a throwaway invoice at each and reads what
-`verify` answers. `.github/workflows/lud21.yml` runs it on the first of each month.
-`tools/lud21-report.ts` prints the overview and fails the run on the two changes
-that cost a recipient: a domain listed as working that conclusively stopped
-releasing a preimage, and a denylisted domain that now releases one.
-[`lud21-measured.json`](lud21-measured.json) is the committed snapshot. Each run is
-compared against it, and the SDK README's wallet list is checked against it.
+A payment can be proved only when the recipient's Lightning address publishes a LUD-21
+`verify` URL **and** releases the preimage through it.
 
-Measured 2026-08-12, 505 addresses across 96 domains, or by hand on 2026-08-01
-where the sample held no address of that wallet. The lists hold as of those dates.
-A wallet that shipped LUD-21 since stays listed as not working until a run measures
-it.
+Measured 2026-08-12 with 124 addresses on 96 domains. 31 domains were usable, 44 had no
+`verify`, 1 answered without a preimage and 20 could not be settled. The lists below name
+wallets only, and [`lud21-measured.json`](lud21-measured.json) holds every domain. A listed
+wallet that run did not settle was measured by hand on 2026-08-01. A wallet that shipped
+LUD-21 since is still listed as not working.
 
 Support belongs to the address domain, not to the app. The same app on another
-domain can answer differently, so every row names what the address ends with, and
-a wallet-name allowlist is the wrong shape.
+domain can answer differently.
 
 ## Wallets that work
 
-| Wallet | Address ends with |
-|---|---|
-| Blink | `@blink.sv` |
-| Alby | `@getalby.com` |
-| coinos | `@coinos.io`, `@coinos.pro` |
-| Minibits | `@minibits.cash` |
-| Cake Wallet | `@cake.cash` |
-| Breez | `@breez.tips` |
-| Blitz Wallet | `@blitzwalletapp.com` |
-| Speed | `@speed.app` |
+The [SDK README](../sdk/README.md#which-wallets-work) lists them. CI checks its survey date and
+that the snapshot holds every domain in it, not that the domain was usable.
 
 Blink is the easiest to point somebody at. Its non-custodial accounts shipped on
 Spark on 2026-06-24, and the address stays `username@blink.sv` whether or not the
 account holds its own keys. Cake, Breez and Blitz resolve to the same Spark SSP
-node, one implementation under three brands, so they stand or fall together. A
+node. Blitz answers `verify` from a server of its own, so its support can change alone. A
 BTCPay Server of your own answers from v2.3.8. Support merged on 2026-04-11 in
 PR #7250 and shipped on 2026-04-23 as a per-store toggle, on by default. A
 self-hosted BTCPay older than that answers no.
@@ -64,18 +47,27 @@ so they are unmeasured rather than refused.
 
 ## How this was measured
 
-Harvest real lightning addresses from nostr `lud16` fields across six relays and
-group them by domain. Sample two addresses per domain, and up to six where two
-settled nothing. Call each LNURL callback for a throwaway invoice and keep the ones
-carrying `verify`. Then GET every one of those URLs and check the real
-`{status, settled, preimage, pr}` shape.
+Only two pages on the web name any implementer, so support is measured.
+[`tools/lud21-harvest.ts`](../tools/lud21-harvest.ts) collects Lightning addresses from
+nostr `lud16` fields on six relays. It asks up to two addresses per domain, and up to six
+where two settled nothing, for a throwaway invoice each. A domain is usable when the `verify`
+URL of one of them answers with a `preimage` field and a `settled` that is true or false.
+Nothing is paid, so no run ever sees a released preimage. The run does not check `pr`
+either, and `Shop` refuses a wallet whose `verify` leaves it out.
 
-**A broken account looks like a domain with no LUD-21.** `king21@getalby.com`
-answers `Recipient wallet error`, and `satoshiplanet@stacker.news` answers `could
-not generate invoice to customer's attached wallet`. On two addresses Alby read as
-unreachable, although it is one of the largest providers in the harvest. Six
-addresses in, it answers `verify` with a preimage field, as in the first survey. A
-domain whose every sampled address was broken is unmeasured, not refused.
+`.github/workflows/lud21.yml` runs it on the first of each month, and
+`tools/lud21-report.ts` compares the run with the committed snapshot,
+[`lud21-measured.json`](lud21-measured.json). The run fails when a domain usable in the
+snapshot conclusively has no `verify` or no preimage field any more, or when a denylisted
+domain has both now. It changes no file, and a newly usable domain is only named in its
+summary.
+
+To refresh the snapshot, run `bun tools/lud21-harvest.ts "$(date -u +%Y-%m-%d)"`. Then edit
+this page, and the wallet list and survey date in the SDK README.
+
+**A broken account looks like a domain with no LUD-21.** In the snapshot one of the two
+`@getalby.com` addresses issued no invoice, and only the other showed that Alby answers
+`verify`. A domain whose every sampled address was broken is unmeasured, not refused.
 
 The `verify` URL shapes seen, for debugging a client against them:
 
@@ -101,20 +93,22 @@ no cheap pre-flight.
 
 The shop needs the invoice's `h` tag to equal the sha256 of the `metadata` the
 address serves, because that pins an invoice to one user rather than to the whole
-domain. LUD-06 mandates it. Measured 2026-08-01 by minting a throwaway invoice and
+domain. LUD-06 mandates it. With `nostrReceipts` set, a wallet that signs receipts has to
+commit to the receipt request instead, which the list below does not cover. Measured 2026-08-01 by minting a throwaway invoice and
 hashing the metadata beside it:
 
 - **Binds:** coinos, Alby, Stacker News, Cash App, Bitrefill, ZBD.
 - **Does not bind:** primal.net serves an `h` that is not its metadata hash.
 
 Of the wallets that work, coinos and Alby are on that list and bind. The others are
-not recorded here, and `resolve` refuses an unbound invoice from any of them. The
+not recorded here, and the package refuses an unbound invoice from any of them. The
 one server that failed had no `verify` and was refused anyway. Recheck this as the
 list of wallets that work grows.
 
 `access-control-allow-origin` is present on both the `.well-known` endpoint and the
 `verify` URL for coinos, Alby and Stacker News, so a browser can run the proof
-itself with no proxy.
+itself with no proxy. The other wallets that work were not checked for it. Without it
+`watchInvoice` can only learn of the payment through `askShop`, and `startPrintedPayment` fails.
 
 ## Why a recipient without LUD-21 cannot be proved
 
@@ -144,6 +138,6 @@ The wallets that answer without one are therefore a denylist,
 against the address domain and its subdomains before any request goes out. Such a
 recipient is refused before an invoice exists, instead of after a payment nobody can prove.
 
-Extend this page and that const together. The denylist does not catch a server that
-answers `verify` from a domain other than the address it was reached at, a shape
-nothing in this survey shows.
+Extend this page and that const together. The denylist does not catch an address on a
+domain of its own whose invoices and `verify` both come from a denylisted wallet. The
+survey does not record where `verify` is served, so it cannot show such an address.

@@ -25,7 +25,11 @@ const HRP_MULTIPLIER_MSAT: Record<string, number> = {
 
 const HRP = /^ln(?:bcrt|bc|tbs|tb|sb)(?:(\d+)([munp]?))?$/;
 
-/** What a BOLT11 invoice says about itself, every field null when it does not carry one */
+/**
+ * What a BOLT11 invoice says about itself, a field is null when the invoice does not carry it.
+ * `issuedAtSecs` and `expiresAtSecs` are unix seconds, and an invoice that names no expiry runs out an
+ * hour after it was issued, as BOLT11 says
+ */
 export interface Invoice {
 	paymentHash: string | null;
 	descriptionHash: string | null;

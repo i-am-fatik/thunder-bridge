@@ -1,33 +1,33 @@
 # The whole surface
 
 Generated from the TSDoc on each export by [`tools/api-reference.ts`](../tools/api-reference.ts).
-Nothing here is written by hand, so nothing here can be out of date. Run
-`bun tools/api-reference.ts` after changing an export, and CI refuses a diff.
+Change the comment in the source, never this file. Run `bun tools/api-reference.ts` after
+changing an export or its comment, and CI refuses a diff.
 
 ## `thunder-bridge`
 
 | Export | Kind | What it is |
 |---|---|---|
 | [`Amount`](#thunder-bridge-type-amount) | type | What a payment is worth |
-| [`AmountError`](#thunder-bridge-class-amounterror) | class | Thrown when a price cannot be held exactly |
+| [`AmountError`](#thunder-bridge-class-amounterror) | class | Thrown when an amount cannot be held exactly |
 | [`AmountFault`](#thunder-bridge-type-amountfault) | type | Why an amount was refused |
 | [`AmountRange`](#thunder-bridge-interface-amountrange) | interface | What a printed code may be paid with |
 | [`decodeInvoice`](#thunder-bridge-function-decodeinvoice) | function | Read a BOLT11 invoice without trusting anyone for its contents, an undecodable string or a BOLT12 offer yields an invoice with every field null |
 | [`fiat`](#thunder-bridge-function-fiat) | function | A price named in fiat, converted when `Shop` creates the order or `invoiceFrom` mints |
 | [`FiatOptions`](#thunder-bridge-interface-fiatoptions) | interface | How a fiat price is turned into millisatoshi |
-| [`Invoice`](#thunder-bridge-interface-invoice) | interface | What a BOLT11 invoice says about itself, every field null when it does not carry one |
-| [`invoiceFrom`](#thunder-bridge-function-invoicefrom) | function | A provable invoice from the first address on the list that will issue one |
+| [`Invoice`](#thunder-bridge-interface-invoice) | interface | What a BOLT11 invoice says about itself, a field is null when the invoice does not carry it |
+| [`invoiceFrom`](#thunder-bridge-function-invoicefrom) | function | An invoice from the first address on the list that will issue one, with the URL its wallet answers "was it paid" at |
 | [`msat`](#thunder-bridge-function-msat) | function | An exact number of millisatoshi, for a price already in the smallest unit |
 | [`Msat`](#thunder-bridge-type-msat) | type | A whole number of millisatoshi that came from `sats`, `msat` or `fiat`, and could not have come from anywhere else |
 | [`NoWalletAvailableError`](#thunder-bridge-class-nowalletavailableerror) | class | Thrown when no wallet on your list could issue a provable invoice, `wallets` says why each refused |
 | [`plainFetch`](#thunder-bridge-const-plainfetch) | const | Plain fetching, for a runtime that cannot pin a connection to the address the guard checked, such as Cloudflare Workers |
 | [`PlainFetchNeededError`](#thunder-bridge-class-plainfetchneedederror) | class | Thrown where a runtime has no way to pin a connection and nobody chose `plainFetch` |
 | [`preimageMatchesHash`](#thunder-bridge-function-preimagematcheshash) | function | True when `preimage` is the secret behind `paymentHash` |
-| [`Resolved`](#thunder-bridge-type-resolved) | type | An invoice a lightning address issued, with everything needed to watch and to prove it |
+| [`Resolved`](#thunder-bridge-type-resolved) | type | An invoice a lightning address issued, `expiresAtSecs` is in unix seconds |
 | [`sats`](#thunder-bridge-function-sats) | function | A whole number of satoshi, so `sats(21)` is 21000 millisatoshi |
 | [`WalletFailure`](#thunder-bridge-type-walletfailure) | type | One wallet on the list that could not be used, and the reason it could not |
-| [`WalletFetch`](#thunder-bridge-type-walletfetch) | type | Carries one request to an address ask() already verified, so nothing resolves the name again |
-| [`WalletReason`](#thunder-bridge-type-walletreason) | type | Why one wallet in the list could not be used |
+| [`WalletFetch`](#thunder-bridge-type-walletfetch) | type | Sends one GET to a wallet |
+| [`WalletReason`](#thunder-bridge-type-walletreason) | type | Why a wallet gave no invoice that can be used |
 
 ### <a id="thunder-bridge-type-amount"></a>Amount
 
@@ -46,23 +46,28 @@ Build one with [`sats`](#thunder-bridge-function-sats), [`msat`](#thunder-bridge
 class AmountError extends Error
 ```
 
-Thrown when a price cannot be held exactly. Every constructor of an amount
-throws this rather than returning something approximate, because a payment
-library that rounds silently moves the wrong money
+Thrown when an amount cannot be held exactly. [`sats`](#thunder-bridge-function-sats), [`msat`](#thunder-bridge-function-msat) and a [`fiat`](#thunder-bridge-function-fiat) price given as a
+string throw it instead of rounding what you gave. A [`fiat`](#thunder-bridge-function-fiat) price given as a number is
+rounded to the currency's minor unit
 
 | Member | What it does |
 |---|---|
-| <a id="thunder-bridge-class-amounterror-is"></a>`static is(failure: unknown): failure is AmountError` | Whether a failure is one of these, without asking whether it is this exact class |
+| <a id="thunder-bridge-class-amounterror-is"></a>`static is(failure: unknown): failure is AmountError` | Whether a failure is one of these, without asking whether it is this exact class. Every entry point carries its own copy of the class, so a price refused inside `thunder-bridge/price` is not `instanceof` the [`AmountError`](#thunder-bridge-class-amounterror) imported from `thunder-bridge`. The name and the code are the same in every copy, so this holds where `instanceof` does not |
 | <a id="thunder-bridge-class-amounterror-code"></a>`readonly code: AmountFault;` |  |
 
 ### <a id="thunder-bridge-type-amountfault"></a>AmountFault
 
 ```ts
 type AmountFault =
+  /** Not a whole number, below 1, or too large to hold */
   | "not-whole-satoshi"
+  /** Not a whole number, below 1, or too large to hold */
   | "not-whole-millisatoshi"
+  /** Not a decimal number, or a price that is zero or too large to hold */
   | "not-a-decimal"
+  /** More decimals than the currency has */
   | "too-precise"
+  /** A currency `decimalsOf` does not know */
   | "unknown-currency";
 ```
 
@@ -102,14 +107,17 @@ function fiat(
 
 A price named in fiat, converted when `Shop` creates the order or [`invoiceFrom`](#thunder-bridge-function-invoicefrom) mints.
 
+`currency` is one `decimalsOf` knows. The default rate also needs two exchanges that quote it,
+which in December 2026 held for CZK, EUR, GBP, JPY and USD. Pass a `rate` for any other.
+
 Name it as a string and it is read digit by digit, exactly. Name it as a
 number and it is rounded to the currency's ISO 4217 minor unit, because
 binary floating point cannot hold 4.99 and a payment library that pretends
 otherwise moves the wrong amount.
 
-Every conversion asks the rate afresh, so two calls a second apart can
-differ. That is the honest behaviour for a fiat price, and the reason an
-amount is a function rather than a number.
+The default rate is held for 60 seconds, but only in the value this returns. To share it between
+prices, pass one `medianOf()` from `thunder-bridge/price` as `rate`. Without it each call of
+[`fiat`](#thunder-bridge-function-fiat) asks four exchanges.
 
 The answer is rounded up to a whole satoshi, because a wallet issues an
 invoice in satoshi and refuses a fraction of one. Up rather than down, so the
@@ -149,7 +157,9 @@ interface Invoice {
 }
 ```
 
-What a BOLT11 invoice says about itself, every field null when it does not carry one
+What a BOLT11 invoice says about itself, a field is null when the invoice does not carry it.
+`issuedAtSecs` and `expiresAtSecs` are unix seconds, and an invoice that names no expiry runs out an
+hour after it was issued, as BOLT11 says
 
 ### <a id="thunder-bridge-function-invoicefrom"></a>invoiceFrom
 
@@ -161,12 +171,13 @@ async function invoiceFrom(
 ): Promise<Resolved>
 ```
 
-A provable invoice from the first address on the list that will issue one. It comes
-back with everything you need to prove it came from the address you asked for, and
-with the URL its wallet answers "was it paid" at.
+An invoice from the first address on the list that will issue one, with the URL its wallet
+answers "was it paid" at. It is checked to be for this amount and to commit to the metadata
+of its address. `Shop` also asks that URL before it shows an invoice, this does not.
 
 Server side: it resolves hostnames and refuses a private one, which no browser can
-do. Throws [`NoWalletAvailableError`](#thunder-bridge-class-nowalletavailableerror) when no address on the list would serve
+do. Throws [`NoWalletAvailableError`](#thunder-bridge-class-nowalletavailableerror) when no address on the list would serve. The whole list
+gets 30 seconds, and an address it did not get to is missing from `wallets`
 
 ### <a id="thunder-bridge-function-msat"></a>msat
 
@@ -245,7 +256,7 @@ type Resolved = {
 };
 ```
 
-An invoice a lightning address issued, with everything needed to watch and to prove it
+An invoice a lightning address issued, `expiresAtSecs` is in unix seconds
 
 ### <a id="thunder-bridge-function-sats"></a>sats
 
@@ -274,20 +285,35 @@ type WalletFetch = (
 ) => Promise<Response>;
 ```
 
-Carries one request to an address ask() already verified, so nothing resolves the name again
+Sends one GET to a wallet. Return a redirect as it came and never follow it, because every
+hop is checked before the next request. `sent.headers` holds the headers to send and `signal`
+ends the request. `at` holds the addresses that were checked, each an `address` and a `family`
+of 4 or 6. Connect to one of them, or the name is resolved again and nobody checks the result
 
 ### <a id="thunder-bridge-type-walletreason"></a>WalletReason
 
 ```ts
 type WalletReason =
+	/** Not a Lightning address on a public host */
 	| "address-unusable"
+	/**
+	 * No answer, an error, an answer of another shape than LUD-06 asks for, or a host that
+	 * resolves to a private address
+	 */
 	| "unreachable"
+	/** The wallet, or the printed code, does not take this amount */
 	| "amount-not-accepted"
+	/**
+	 * Nobody could prove a payment there. The metadata does not name the address, the wallet is
+	 * known to keep the preimage, or its LUD-21 `verify` address is missing, on another origin or
+	 * about another invoice
+	 */
 	| "cannot-prove-delivery"
+	/** The invoice cannot be decoded, is for another amount, does not commit to what was asked, or is not unpaid */
 	| "invoice-refused";
 ```
 
-Why one wallet in the list could not be used
+Why a wallet gave no invoice that can be used
 
 ## `thunder-bridge/qr`
 
@@ -296,7 +322,7 @@ Why one wallet in the list could not be used
 | [`invoiceToDataUrl`](#thunder-bridge-qr-function-invoicetodataurl) | function | SVG data URL for an `<img>` `src` |
 | [`invoiceToSvg`](#thunder-bridge-qr-function-invoicetosvg) | function | Render a BOLT11 invoice or a lightning address as an SVG QR code |
 | [`lnurlEndpointToDataUrl`](#thunder-bridge-qr-function-lnurlendpointtodataurl) | function | SVG data URL of the endpoint's QR, for an `<img>` `src` |
-| [`lnurlEndpointToSvg`](#thunder-bridge-qr-function-lnurlendpointtosvg) | function | Render your own LNURL-pay endpoint, the URL `serve.lnurlPay` is mounted on, as the QR a payer scans |
+| [`lnurlEndpointToSvg`](#thunder-bridge-qr-function-lnurlendpointtosvg) | function | Render the URL of an LNURL-pay endpoint as the QR a payer scans |
 | [`QrOptions`](#thunder-bridge-qr-interface-qroptions) | interface | How the QR is drawn, which is the only thing about it worth configuring |
 | [`qrToDataUrl`](#thunder-bridge-qr-function-qrtodataurl) | function | SVG data URL of any text's QR, for an `<img>` `src` |
 | [`qrToSvg`](#thunder-bridge-qr-function-qrtosvg) | function | Render any text as an SVG QR code, exactly as it was given |
@@ -332,9 +358,9 @@ SVG data URL of the endpoint's QR, for an `<img>` `src`
 function lnurlEndpointToSvg(endpoint: string, options?: QrOptions): string
 ```
 
-Render your own LNURL-pay endpoint, the URL `serve.lnurlPay` is mounted on, as
-the QR a payer scans. It takes the endpoint URL and does the bech32 itself, so
-do not hand it the output of [`toLnurl`](#thunder-bridge-qr-function-tolnurl) - that is what this calls for you.
+Render the URL of an LNURL-pay endpoint as the QR a payer scans. It does the bech32
+itself, so do not hand it the output of [`toLnurl`](#thunder-bridge-qr-function-tolnurl). This package serves no endpoint. The
+one of `you@wallet.example` is `https://wallet.example/.well-known/lnurlp/you`.
 
 Nothing is minted and nothing expires, so this is the code a tip jar prints
 once and an overlay shows all stream
@@ -345,7 +371,7 @@ once and an overlay shows all stream
 interface QrOptions {
   /** SVG width and height in pixels, defaults to 256 */
   size?: number;
-  /** Dark module color, defaults to `#000` */
+  /** Dark module color as hex, `rgb()`, `rgba()` or a name, `#000` by default. Others throw */
   color?: string;
 }
 ```
@@ -382,7 +408,7 @@ rather than https, which LUD-17 spells out, so both are taken here
 
 | Export | Kind | What it is |
 |---|---|---|
-| [`AmountError`](#thunder-bridge-price-class-amounterror) | class | Thrown when a price cannot be held exactly |
+| [`AmountError`](#thunder-bridge-price-class-amounterror) | class | Thrown when an amount cannot be held exactly |
 | [`AmountFault`](#thunder-bridge-price-type-amountfault) | type | Why an amount was refused |
 | [`bitstamp`](#thunder-bridge-price-function-bitstamp) | function | Bitstamp, CASP authorised by the CSSF in Luxembourg |
 | [`coinbase`](#thunder-bridge-price-function-coinbase) | function | Coinbase, CASP authorised in Luxembourg |
@@ -401,23 +427,28 @@ rather than https, which LUD-17 spells out, so both are taken here
 class AmountError extends Error
 ```
 
-Thrown when a price cannot be held exactly. Every constructor of an amount
-throws this rather than returning something approximate, because a payment
-library that rounds silently moves the wrong money
+Thrown when an amount cannot be held exactly. `sats`, `msat` and a `fiat` price given as a
+string throw it instead of rounding what you gave. A `fiat` price given as a number is
+rounded to the currency's minor unit
 
 | Member | What it does |
 |---|---|
-| <a id="thunder-bridge-price-class-amounterror-is"></a>`static is(failure: unknown): failure is AmountError` | Whether a failure is one of these, without asking whether it is this exact class |
+| <a id="thunder-bridge-price-class-amounterror-is"></a>`static is(failure: unknown): failure is AmountError` | Whether a failure is one of these, without asking whether it is this exact class. Every entry point carries its own copy of the class, so a price refused inside `thunder-bridge/price` is not `instanceof` the [`AmountError`](#thunder-bridge-price-class-amounterror) imported from `thunder-bridge`. The name and the code are the same in every copy, so this holds where `instanceof` does not |
 | <a id="thunder-bridge-price-class-amounterror-code"></a>`readonly code: AmountFault;` |  |
 
 ### <a id="thunder-bridge-price-type-amountfault"></a>AmountFault
 
 ```ts
 type AmountFault =
+  /** Not a whole number, below 1, or too large to hold */
   | "not-whole-satoshi"
+  /** Not a whole number, below 1, or too large to hold */
   | "not-whole-millisatoshi"
+  /** Not a decimal number, or a price that is zero or too large to hold */
   | "not-a-decimal"
+  /** More decimals than the currency has */
   | "too-precise"
+  /** A currency `decimalsOf` does not know */
   | "unknown-currency";
 ```
 
@@ -430,7 +461,7 @@ only recover from a failure it can name and a message is free to be reworded
 function bitstamp(baseUrl = "https://www.bitstamp.net"): Ticker
 ```
 
-Bitstamp, CASP authorised by the CSSF in Luxembourg. Quotes EUR and USD, no CZK.
+Bitstamp, CASP authorised by the CSSF in Luxembourg. Quotes EUR, GBP and USD, no CZK.
 
 An unknown pair is answered with a `200` and the whole ticker list, whose first
 entry is BTC/USD, so asking it for CZK and reading the number would quote a
@@ -461,10 +492,9 @@ function decimalsOf(currency: string): number
 How many digits ISO 4217 gives the currency's minor unit, so 2 for a crown and a
 euro, 0 for a yen and 3 for a dinar.
 
-There is no sane default here, which is why an unlisted code throws rather than
-being treated as two. Assuming two turns 1000 yen into 10 and a dinar into a
-tenth of itself, and a payment library that guesses at this is a payment library
-that moves the wrong amount.
+It knows BHD, BIF, CLP, CZK, DJF, EUR, GBP, ISK, IQD, JOD, JPY, KRW, KWD, LYD, OMR, PLN,
+PYG, RWF, TND, UGX, USD, VND, VUV, XAF, XOF and XPF. Any other code throws an [`AmountError`](#thunder-bridge-price-class-amounterror),
+because a guess of two would turn 1000 yen into 10.
 
 ### <a id="thunder-bridge-price-function-kraken"></a>kraken
 
@@ -472,7 +502,7 @@ that moves the wrong amount.
 function kraken(baseUrl = "https://api.kraken.com"): Ticker
 ```
 
-Kraken, CASP authorised by the Central Bank of Ireland. Quotes EUR and USD, no CZK
+Kraken, CASP authorised by the Central Bank of Ireland. Quotes EUR, GBP, JPY and USD, no CZK
 
 ### <a id="thunder-bridge-price-function-medianof"></a>medianOf
 
@@ -486,33 +516,32 @@ function medianOf(
 Ask several venues and take the middle answer, refusing the lot when they
 disagree too much.
 
-The default is the four MiCA authorised venues below, and every one of them is
-replaceable: pass your own list, or one venue, or a function that reads a price
-you already have. A venue that does not quote the currency is skipped rather
+The default is [`coinbase`](#thunder-bridge-price-function-coinbase), [`kraken`](#thunder-bridge-price-function-kraken), [`bitstamp`](#thunder-bridge-price-function-bitstamp) and [`coinmate`](#thunder-bridge-price-function-coinmate). Pass your own list to
+replace them, and set `minVenues` to 1 when it holds a single one, because two have to
+answer by default. A venue that does not quote the currency is skipped rather
 than fatal, which for CZK leaves Coinbase and Coinmate.
 
-The middle is taken rather than the mean so one stuck venue moves the answer by
-nothing instead of by half its error, and the spread check is what catches the
-stuck venue that stays inside the pack.
+With three answers or more, one stuck venue hardly moves the middle. With two, as for CZK,
+the middle is their mean and moves by half the error.
 
 ### <a id="thunder-bridge-price-interface-medianoptions"></a>MedianOptions
 
 ```ts
 interface MedianOptions {
   /**
-   * How many venues have to answer before a price is usable. Two is the floor
-   * worth having, because one venue is a number nobody checked
+   * How many venues have to answer before a price is usable, 2 by default, because one
+   * venue is a number nobody checked
    */
   minVenues?: number;
 
   /**
    * Refuse the lot when the cheapest and dearest answers are further apart than
-   * this many basis points. Venues normally sit inside 50, so a wider spread means
-   * one of them is broken or stale rather than that the market moved
+   * this many basis points, 200 by default. Venues normally sit inside 50, so a wider
+   * spread means one of them is broken or stale rather than that the market moved
    */
   maxSpreadBps?: number;
 
-  /** Hold the last answer this long per currency, so an order page is not four requests */
+  /** How long the last answer is held per currency, 60 seconds by default */
   holdForSecs?: number;
 }
 ```
@@ -545,9 +574,7 @@ leaves what a double can count, and it rounds up, because the extra
 millisatoshi is worth nothing and belongs to the recipient rather than to a
 rounding rule.
 
-`spreadBps` is yours to set, in basis points, and defaults to none. The rate moves
-while an order waits to be paid, so a shop pricing in fiat is carrying that
-volatility whether or not it charges for it
+`spreadBps` is what you add over the rate, in basis points, none by default
 
 ### <a id="thunder-bridge-price-type-ticker"></a>Ticker
 
@@ -567,7 +594,7 @@ shape
 | Export | Kind | What it is |
 |---|---|---|
 | [`decodeInvoice`](#thunder-bridge-page-function-decodeinvoice) | function | Read a BOLT11 invoice without trusting anyone for its contents, an undecodable string or a BOLT12 offer yields an invoice with every field null |
-| [`Invoice`](#thunder-bridge-page-interface-invoice) | interface | What a BOLT11 invoice says about itself, every field null when it does not carry one |
+| [`Invoice`](#thunder-bridge-page-interface-invoice) | interface | What a BOLT11 invoice says about itself, a field is null when the invoice does not carry it |
 | [`NostrReceipts`](#thunder-bridge-page-interface-nostrreceipts) | interface | Where a wallet leaves its receipts for you, all of it public |
 | [`PrintedCode`](#thunder-bridge-page-interface-printedcode) | interface | What a printed QR says, all of it in the part of the link no server is sent |
 | [`printedLink`](#thunder-bridge-page-function-printedlink) | function | The link to print, which never expires |
@@ -603,7 +630,9 @@ interface Invoice {
 }
 ```
 
-What a BOLT11 invoice says about itself, every field null when it does not carry one
+What a BOLT11 invoice says about itself, a field is null when the invoice does not carry it.
+`issuedAtSecs` and `expiresAtSecs` are unix seconds, and an invoice that names no expiry runs out an
+hour after it was issued, as BOLT11 says
 
 ### <a id="thunder-bridge-page-interface-nostrreceipts"></a>NostrReceipts
 
@@ -919,11 +948,11 @@ once a minute
 | Member | What it does |
 |---|---|
 | <a id="thunder-bridge-shop-class-shop-createorder"></a>`async createOrder(amount: Amount, reference: string): Promise<string>` | Create an order at a price you set, and get the id its page goes by |
-| <a id="thunder-bridge-shop-class-shop-requestinvoice"></a>`async requestInvoice(orderId: string): Promise<InvoiceAnswer>` | The invoice to show for an order |
-| <a id="thunder-bridge-shop-class-shop-askwhetherpaid"></a>`async askWhetherPaid(orderId: string): Promise<boolean \| null>` | Ask the wallet whether an order is paid when its page could not, and confirm it if so |
-| <a id="thunder-bridge-shop-class-shop-confirmpayment"></a>`async confirmPayment(orderId: string, preimage: unknown): Promise<boolean>` | Confirm an order from the preimage its page got |
+| <a id="thunder-bridge-shop-class-shop-requestinvoice"></a>`async requestInvoice(orderId: string): Promise<InvoiceAnswer>` | The invoice to show for an order. An invoice that can still be paid is shown again, and another is minted only once the wallet said every earlier one is unpaid |
+| <a id="thunder-bridge-shop-class-shop-askwhetherpaid"></a>`async askWhetherPaid(orderId: string): Promise<boolean \| null>` | Ask the wallet whether an order is paid when its page could not, and confirm it if so. However often it is called, one order costs the wallet one question every three seconds. Null when the wallet gave no clear answer or was asked less than three seconds ago, so nobody knows yet. False for an order that does not exist |
+| <a id="thunder-bridge-shop-class-shop-confirmpayment"></a>`async confirmPayment(orderId: string, preimage: unknown): Promise<boolean>` | Confirm an order from the preimage its page got. True when it belongs to an invoice of this order, also when it is sent again. Only a preimage ever confirms an order |
 | <a id="thunder-bridge-shop-class-shop-expectprintedpayment"></a>`async expectPrintedPayment(said: unknown): Promise<void>` | Keep an invoice a phone is about to pay, so a page that never comes back is still found |
-| <a id="thunder-bridge-shop-class-shop-recordprintedpayment"></a>`async recordPrintedPayment(said: unknown): Promise<ShopAnswer>` | Record a sale a phone proved |
+| <a id="thunder-bridge-shop-class-shop-recordprintedpayment"></a>`async recordPrintedPayment(said: unknown): Promise<ShopAnswer>` | Record a sale a phone proved. It is a report and delivers nothing, because the phone asked for the invoice: your wallet has the last word on it |
 | <a id="thunder-bridge-shop-class-shop-reconcile"></a>`async reconcile(): Promise<void>` | One scheduled run: deliver the paid orders not delivered yet, read the wallet's receipts, and ask the wallet about what is still unpaid after them |
 
 ### <a id="thunder-bridge-shop-type-shopanswer"></a>ShopAnswer
@@ -1074,8 +1103,11 @@ apart by which of them was answered true. A time is unix time in the unit its na
 interface StoredInvoice {
 	paymentHash: string;
 	amountMsat: number;
+	/** Unix seconds */
 	expiresAtSecs: number;
+	/** The order it was minted for, null when a payer's phone asked for it */
 	orderId: string | null;
+	/** The id of the printed code it was asked for under, null when it belongs to an order */
 	printedCodeId: string | null;
 	nostrReceiptRequest: string | null;
 	state: InvoiceState;

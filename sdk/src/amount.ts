@@ -75,14 +75,17 @@ export function msat(exact: number): Msat {
 /**
  * A price named in fiat, converted when `Shop` creates the order or `invoiceFrom` mints.
  *
+ * `currency` is one `decimalsOf` knows. The default rate also needs two exchanges that quote it,
+ * which in December 2026 held for CZK, EUR, GBP, JPY and USD. Pass a `rate` for any other.
+ *
  * Name it as a string and it is read digit by digit, exactly. Name it as a
  * number and it is rounded to the currency's ISO 4217 minor unit, because
  * binary floating point cannot hold 4.99 and a payment library that pretends
  * otherwise moves the wrong amount.
  *
- * Every conversion asks the rate afresh, so two calls a second apart can
- * differ. That is the honest behaviour for a fiat price, and the reason an
- * amount is a function rather than a number.
+ * The default rate is held for 60 seconds, but only in the value this returns. To share it between
+ * prices, pass one `medianOf()` from `thunder-bridge/price` as `rate`. Without it each call of
+ * `fiat` asks four exchanges.
  *
  * The answer is rounded up to a whole satoshi, because a wallet issues an
  * invoice in satoshi and refuses a fraction of one. Up rather than down, so the
@@ -104,8 +107,7 @@ export function fiat(
 }
 
 /**
- * What an `Amount` comes to right now. A fiat price asks its rate here, so two
- * calls a second apart give two numbers, and this is the only place that happens
+ * What an `Amount` comes to right now. A fiat price asks its rate here and nowhere else
  */
 export async function amountNow(amount: Amount): Promise<Msat> {
   return typeof amount === "function" ? msat(await amount()) : msat(amount);

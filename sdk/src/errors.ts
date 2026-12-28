@@ -3,16 +3,21 @@
  * only recover from a failure it can name and a message is free to be reworded
  */
 export type AmountFault =
+  /** Not a whole number, below 1, or too large to hold */
   | "not-whole-satoshi"
+  /** Not a whole number, below 1, or too large to hold */
   | "not-whole-millisatoshi"
+  /** Not a decimal number, or a price that is zero or too large to hold */
   | "not-a-decimal"
+  /** More decimals than the currency has */
   | "too-precise"
+  /** A currency `decimalsOf` does not know */
   | "unknown-currency";
 
 /**
- * Thrown when a price cannot be held exactly. Every constructor of an amount
- * throws this rather than returning something approximate, because a payment
- * library that rounds silently moves the wrong money
+ * Thrown when an amount cannot be held exactly. `sats`, `msat` and a `fiat` price given as a
+ * string throw it instead of rounding what you gave. A `fiat` price given as a number is
+ * rounded to the currency's minor unit
  */
 export class AmountError extends Error {
   /**

@@ -3,7 +3,7 @@
 [![ci](https://github.com/i-am-fatik/thunder-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/i-am-fatik/thunder-bridge/actions/workflows/ci.yml)
 
 Lightning payments from the payer straight into the recipient's own wallet, for a shop
-made of a few functions, a small table and a schedule that runs once a minute.
+made of a few functions, a small database and a schedule that runs once a minute.
 
 Start with the npm package's [README](sdk/README.md), or with
 [a whole shop](examples/checkout-without-a-gateway) for Cloudflare Workers or Bun.
@@ -28,24 +28,22 @@ bun run test
 ## Limits
 
 - **A Lightning address needs LUD-21.** Only a wallet that releases the preimage at a
-  `verify` address can be used. [docs/lud21-coverage.md](docs/lud21-coverage.md) lists
-  them, measured against live wallets.
+  `verify` address can be used. The [SDK README](sdk/README.md#which-wallets-work) lists
+  them, and [docs/lud21-coverage.md](docs/lud21-coverage.md) says how they were measured.
 - **No fee, and no privacy layer.** The payer sees the recipient's real invoice and node.
 - **No BOLT12.** Fetching an invoice from an offer needs a node.
 
 ## Bank transfers, NWC and the gateway
 
 Version 4 has none of them. [3.0.1](https://www.npmjs.com/package/thunder-bridge/v/3.0.1)
-is the last one that does, and it gets no more fixes. The images of the gateway stay at
-`ghcr.io/i-am-fatik/thunder-bridge-gateway`, and the [changelog](sdk/CHANGELOG.md) says
-what replaces each removed part.
+is the last one that does. It gets no more fixes, and it can take an unpaid NWC invoice for a
+paid one. The images of the gateway stay at `ghcr.io/i-am-fatik/thunder-bridge-gateway`, and
+the [changelog](sdk/CHANGELOG.md) says what replaces each removed part.
 
 ## More
 
 - [docs/proving-a-payment.md](docs/proving-a-payment.md) - what is checked, and who you
   still have to trust
-- [examples/checkout-without-a-gateway](examples/checkout-without-a-gateway) - a whole shop that
-  runs on Cloudflare Workers or on Bun
 - [docs/design.md](docs/design.md) - why it is built this way
 - [SECURITY.md](SECURITY.md) - reporting a vulnerability, and what is not promised
 
