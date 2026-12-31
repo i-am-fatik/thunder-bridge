@@ -37,8 +37,9 @@ bun run test
 
 Version 4 has none of them. [3.0.1](https://www.npmjs.com/package/thunder-bridge/v/3.0.1)
 is the last one that does. It gets no more fixes, and it can take an unpaid NWC invoice for a
-paid one. The images of the gateway stay at `ghcr.io/i-am-fatik/thunder-bridge-gateway`, and
-the [changelog](sdk/CHANGELOG.md) says what replaces each removed part.
+paid one. The gateway has no images anymore, its source stays at the tag
+[v3.0.2](https://github.com/i-am-fatik/thunder-bridge/tree/v3.0.2), and the
+[changelog](sdk/CHANGELOG.md) says what replaces each removed part.
 
 ## More
 
