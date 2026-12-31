@@ -25,7 +25,7 @@
     "esbuild": "^0.28.2",
     "miniflare": "5.20261217.1",
     "typescript": "^6",
-    "vitest": "^4.1.11"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "thunder-bridge": "workspace:*"
