@@ -31,6 +31,7 @@
     "thunder-bridge": "workspace:*"
   },
   "overrides": {
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "ws": "8.23.4"
   }
 }
